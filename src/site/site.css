@@ -30,6 +30,17 @@
   }
 }
 
+/* 여러 줄 제목은 줄 길이를 고르게 — 휴대폰에서 끝 낱말 하나만 다음 줄로 떨어지지 않게(2026-11-26).
+   본문은 마지막 줄에 낱말 하나만 남지 않게. 이 설정을 모르는 브라우저는 예전처럼 나눈다.
+   줄임 꼴 text-wrap 을 쓰면 한 줄로 두는 설정(white-space: nowrap — 맨 위 베타 띠)까지 덮어써 띠가 두 줄이 되므로 꼭 -style 로. */
+.site :is(h1, h2, h3) {
+  text-wrap-style: balance;
+}
+
+.site p {
+  text-wrap-style: pretty;
+}
+
 .site h2 {
   margin: 0;
   font: 700 clamp(32px, 4.2vw, 52px) / 1.12 var(--font);
@@ -3034,4 +3045,14 @@
 
 .admin-messages__actions small {
   color: var(--muted);
+}
+
+/* 한글·일본어는 영어 대문자처럼 글자 사이를 넓히면 글자가 흩어져 보인다(「만 들 수 있 는 것」) — 영어에서만 넓히고
+   한국어·일본어는 거의 붙여 쓴다(2026-11-26). 새로 자간을 넓히는 글에 한글·일본어가 들어가면 여기에도 더한다. */
+:is(:lang(ko), :lang(ja)) :is(.eyebrow, .transcript__label, .lane span, .site-footer .label, .site-footer__bottom, .floating button) {
+  letter-spacing: 0.02em;
+}
+
+:is(:lang(ko), :lang(ja)) .floating input::placeholder {
+  letter-spacing: 0.02em;
 }

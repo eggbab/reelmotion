@@ -466,6 +466,28 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
     return () => controller.abort()
   }, [wantFaces, source, duration, faces])
 
+  // 예시 영상은 열면 바로 재생한다 — 멈춘 0초에는 그래픽이 들어오기 전이라 영상 위에 아무것도 보이지 않았다(예시 영상은 소리가 없다).
+  // 얼굴을 피해 그래픽의 쪽을 정한 뒤에 튼다(도는 도중에 그래픽이 옆으로 옮겨 가 보이지 않게). 늦어도 5초 뒤에는 튼다(느린 기기).
+  // 사람이 먼저 재생·정지를 누르면 하지 않고, 「움직임 줄이기」를 켰으면 하지 않는다.
+  const autoplayFor = useRef<Source | null>(null)
+  const settled = source !== null && metaFor === source && graphics.length > 0 && !wantFaces
+  useEffect(() => {
+    if (!source || autoplayFor.current !== source) return
+    const start = () => {
+      autoplayFor.current = null
+      const video = videoRef.current
+      if (!video || !video.paused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      video.muted = true
+      void video.play().catch(() => undefined)
+    }
+    if (settled) {
+      start()
+      return
+    }
+    const timer = window.setTimeout(start, 5000)
+    return () => window.clearTimeout(timer)
+  }, [source, settled])
+
   // 예시 영상, 첫 화면에서 넘어온 대본, 커넥터 초안의 대본은 영상 길이를 안 뒤 한 번 자동으로 그래픽을 만든다
   // (직접 넣은 영상은 autoMade 가 처음부터 true 라 저절로 만들지 않는다).
   if (!autoMade && source !== null && source.kind !== 'missing' && words.length > 0 && graphics.length === 0) {
@@ -535,6 +557,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const togglePlay = () => {
     const video = videoRef.current
     if (!video) return
+    autoplayFor.current = null
     if (video.paused) void video.play()
     else video.pause()
   }
@@ -573,7 +596,9 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
     run.current += 1
     toTop()
     pulse('sample_opened')
-    setSource({ kind: 'sample', clip })
+    const next: Source = { kind: 'sample', clip }
+    autoplayFor.current = next
+    setSource(next)
     forget()
     setRecognized(null)
     setScript(draftScript ?? SAMPLE_SCRIPTS[lang])
@@ -743,6 +768,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
       if (event.key === ' ' && target.tagName !== 'BUTTON') {
         event.preventDefault()
         const video = videoRef.current
+        autoplayFor.current = null
         if (video) void (video.paused ? video.play() : video.pause())
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId) removeGraphic(selectedId)

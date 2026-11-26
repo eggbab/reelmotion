@@ -5,6 +5,8 @@
 //  3. 사람이 가운데인 영상(explainer): 숫자는 오른쪽 그대로
 //  4. 세로 영상(shorts-a): 얼굴을 찾지 않고(파일도 받지 않는다) 「위치」 칸이 없다
 //  5. 한국어 화면의 「위치」 이름
+//  6. 예시 영상은 얼굴 자리를 정한 뒤 저절로 재생한다(멈춘 0초에는 그래픽이 아직 들어오기 전이다) — 먼저 재생·정지를 누르면,
+//     「움직임 줄이기」면 틀지 않는다
 const { chromium } = require('playwright')
 const { BASE, OUT } = require('../env.cjs')
 
@@ -149,6 +151,39 @@ const SAMPLE = { explainer: 0, 'shorts-a': 2, 'podcast-a': 4 }
   const label = await ko.locator('[data-testid=graphic-side]').locator('xpath=..').locator('span').first().innerText()
   const options = await ko.locator('[data-testid=graphic-side] option').allInnerTexts()
   ok('5 Korean: 위치 · 왼쪽/오른쪽', koSide === 'left' && label === '위치' && options.join(',') === '왼쪽,오른쪽', `${koSide} ${label} ${options}`)
+
+  // 6. 저절로 재생: 처음 재생될 때 얼굴 자리가 이미 정해져 있었는지 적어 둔다(재생 사건은 위로 올라가지 않아 잡는 단계에서 듣는다)
+  const firstPlay = () => {
+    document.addEventListener(
+      'play',
+      () => {
+        window.__firstPlay ??= { faces: document.querySelector('.ed-frame')?.dataset.faces ?? null }
+      },
+      true,
+    )
+  }
+  const auto = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+  watch(auto, 'autoplay')
+  await auto.addInitScript(firstPlay)
+  await openSample(auto, 'podcast-a')
+  await auto.waitForFunction(() => window.__firstPlay, null, { timeout: 15000 }).catch(() => null)
+  const first = await auto.evaluate(() => window.__firstPlay ?? null)
+  ok('6 a sample starts playing by itself, after its graphics are placed', first?.faces === 'done', JSON.stringify(first))
+  await auto.waitForFunction(() => document.querySelector('.ed-frame video').currentTime > 1, null, { timeout: 10000 }).catch(() => null)
+  ok('6 it keeps playing', await auto.evaluate(() => !document.querySelector('.ed-frame video').paused && document.querySelector('.ed-frame video').currentTime > 1))
+  const pressed = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+  watch(pressed, 'pressed')
+  await openSample(pressed, 'explainer')
+  // 저절로 틀기 전에 사람이 재생했다가 멈춘다
+  await pressed.locator('.ed-controls .round-btn').first().click()
+  await pressed.locator('.ed-controls .round-btn').first().click()
+  await pressed.waitForTimeout(6500)
+  ok('6 pressing play/pause first stops the autoplay', await pressed.evaluate(() => document.querySelector('.ed-frame video').paused))
+  const still = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })).newPage()
+  watch(still, 'still')
+  await openSample(still, 'explainer')
+  await still.waitForTimeout(6500)
+  ok('6 reduced motion: no autoplay', await still.evaluate(() => document.querySelector('.ed-frame video').paused && document.querySelector('.ed-frame video').currentTime === 0))
 
   console.log(results.join('\n'))
   console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no page errors')

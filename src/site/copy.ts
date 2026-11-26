@@ -291,7 +291,8 @@ export const SITE_COPY: Record<Lang, SiteCopy> = {
       cta: '편집기에서 해 보기',
     },
     anywhere: {
-      title: '어디서 만들든 쓸 수 있어요.',
+      // 「쓸 수」가 두 줄로 갈리지 않게 붙인다(\u00a0)
+      title: '어디서 만들든 쓸\u00a0수 있어요.',
       rows: [
         { name: '웹 편집기', state: '열기', to: 'editor' },
         { name: '맥 · 윈도우 앱', state: '브라우저에서 설치', to: 'install' },

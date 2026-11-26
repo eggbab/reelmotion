@@ -162,3 +162,8 @@ textarea {
   font: 500 15px/1.5 var(--font);
   text-align: center;
 }
+
+/* 한글·일본어는 넓힌 자간이 글자를 흩어 보이게 한다(site.css 의 같은 규칙) */
+:is(:lang(ko), :lang(ja)) .notice__label {
+  letter-spacing: 0.02em;
+}
