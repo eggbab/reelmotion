@@ -37,6 +37,14 @@ describe('말로 고치기 API', () => {
     expect(await response.json()).toEqual({ reply: '제목을 바꿨어요.', ops: [{ op: 'update', id: 'g1', fields: { text: '아침 루틴' } }], dropped: 1 })
   })
 
+  it('세로 영상이면 높이(level) 고치기를 받고 쪽(side) 고치기는 버린다 — 가로 영상은 반대로', async () => {
+    const answer = JSON.stringify({ reply: '옮겼어요.', ops: [{ op: 'update', id: 'g1', fields: { level: 'bottom' } }, { op: 'update', id: 'g1', fields: { side: 'right' } }] })
+    const tall = await setup(answer).edit({ instruction: '제목을 아래로 내려 줘', lang: 'ko', state: { ...state, portrait: true } })
+    expect(await tall.json()).toEqual({ reply: '옮겼어요.', ops: [{ op: 'update', id: 'g1', fields: { level: 'bottom' } }], dropped: 1 })
+    const wide = await setup(answer).edit({ instruction: '제목을 오른쪽으로', lang: 'ko', state: { ...state, portrait: false } })
+    expect(await wide.json()).toEqual({ reply: '옮겼어요.', ops: [{ op: 'update', id: 'g1', fields: { side: 'right' } }], dropped: 1 })
+  })
+
   it('지시가 비었거나 너무 길거나 요약이 틀리면 400', async () => {
     const { edit } = setup('{}')
     expect((await edit({ instruction: '', state })).status).toBe(400)
@@ -141,6 +149,31 @@ describe('프롬프트·답 읽기·횟수 세기', () => {
     expect(messages[2].content).toContain('서울 스타일')
     expect(messages[3].content).toContain('"Three habits"')
     expect(messages[3].content).toContain('Instruction: 제목을 바꿔 줘')
+  })
+
+  it('영상 모양에 맞는 자리 칸만 알려 준다: 세로는 높이(level), 가로는 쪽(side)', () => {
+    const tall = buildMessages({ ...state, portrait: true }, '숫자를 아래로 내려 줘', 'ko')
+    expect(tall[0].content).toContain('"level" is "top", "middle" or "bottom"')
+    expect(tall[0].content).not.toMatch(/"side"|, side/)
+    expect(tall[0].content).toContain('- quote: text, author, level')
+    expect(tall[0].content).toContain('- lowerThird (name tag): name, role, level')
+    expect(tall[0].content).toContain('- callout (pointer): text, x, y')
+    // 예로 보여 주는 작업과 실제 작업이 같은 꼴이어야 작은 모델이 헷갈리지 않는다
+    expect(tall[1].content).toContain('"video":"portrait"')
+    expect(tall[3].content).toContain('"video":"portrait"')
+
+    const wide = buildMessages({ ...state, portrait: false }, 'move the number left', 'en')
+    expect(wide[0].content).toContain('"side" is "left" or "right"')
+    expect(wide[0].content).not.toMatch(/"level"|, level/)
+    expect(wide[0].content).toContain('- quote: text, author\n')
+    expect(wide[1].content).toContain('"video":"landscape"')
+    expect(wide[3].content).toContain('"video":"landscape"')
+
+    // 모양을 모르면(이 기능 전에 열어 둔 편집기) 지금까지처럼 쪽만 알려 준다
+    const unknown = buildMessages(state, 'move the number left', 'en')
+    expect(unknown[0].content).toContain('"side" is "left" or "right"')
+    expect(unknown[0].content).not.toMatch(/"level"|, level/)
+    expect(unknown[3].content).not.toContain('"video"')
   })
 
   it('JSON 이 아니면 null', () => {

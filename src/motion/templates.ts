@@ -11,6 +11,7 @@ import type {
   BarsGraphic,
   CalloutGraphic,
   CaptionsGraphic,
+  Level,
   ListGraphic,
   LowerThirdGraphic,
   QuoteGraphic,
@@ -21,6 +22,21 @@ import type {
 
 /** 글자를 테두리로 강조하는 묶음(서울·도쿄)은 미끄러지는 대신 톡 튀어나온다 */
 const pops = (theme: Theme) => theme.outline.length > 0
+
+/* ───────────── 세로 영상의 높이(위·가운데·아래) ───────────── */
+
+/** 세로 영상에서 「위」에 놓인 판의 윗변(화면 높이에 대한 비율). 그 위는 영상 앱의 단추들이 덮는 자리라 비운다 */
+const TALL_TOP = 0.12
+/** 세로 영상에서 이름표의 밑변(자막 바로 위) */
+const TALL_TAG_BOTTOM = 0.755
+/**
+ * 세로 영상에서 「아래」에 놓인 판의 밑변(픽셀): 이름표 자리(12u) 위 — 가슴 높이. 얼굴(화면 위쪽)과 자막(아래) 사이의 빈 곳이고,
+ * 같은 때 이름표가 떠 있어도 겹치지 않는다. 9:16 에서는 화면 높이의 69% 쯤이다(src/faces/track.ts 의 TALL 과 맞춘다).
+ */
+const chestBottom = (f: Frame) => f.h * TALL_TAG_BOTTOM - 12 * f.u
+/** 세로 영상에서 높이 height 인 판의 윗변: 「위」·「아래」가 아니면(가운데·정하지 않음) 그 종류의 원래 자리(middle) */
+const tallTop = (f: Frame, level: Level | undefined, height: number, middle: number) =>
+  level === 'top' ? f.h * TALL_TOP : level === 'bottom' ? chestBottom(f) - height : middle
 
 /* ───────────── 제목 ───────────── */
 
@@ -55,16 +71,24 @@ export function drawTitle(f: Frame, g: TitleGraphic, t: number, theme: Theme) {
   const { local, exit } = envelope(g.start, g.end, t)
   const fullSize = (theme.displayItalic ? 9 : 7.4) * u * (portrait ? 1.05 : 1)
   const maxWidth = w * (portrait ? 0.86 : 0.6)
-  // 가로 영상의 기본은 왼쪽 위, side 가 'right' 면 오른쪽 맞춤(얼굴을 피해 — src/faces/track.ts). 세로 영상은 가운데.
+  // 가로 영상의 기본은 왼쪽 위, side 가 'right' 면 오른쪽 맞춤(얼굴을 피해 — src/faces/track.ts). 세로 영상은 가운데 맞춤.
   const align: 'left' | 'center' | 'right' = portrait ? 'center' : g.side === 'right' ? 'right' : 'left'
   const left = w * 0.06
-  const top = h * (portrait ? 0.15 : 0.12)
 
   ctx.save()
   ctx.textBaseline = 'alphabetic'
   const text = caseFor(theme, g.text)
   const { size, lines } = layoutTitle(ctx, text, maxWidth, fullSize, theme)
   const lineHeight = size * (theme.displayItalic ? 1.02 : 1.12)
+  // 세로 영상의 높이: 기본은 위(15%). 「아래」는 가슴 높이에 글 덩어리의 가운데를 두고(짧은 제목이 자막에 붙지 않게), 「가운데」는 화면 가운데 조금 위.
+  const block = lines.length * lineHeight
+  const top = !portrait
+    ? h * 0.12
+    : g.level === 'bottom'
+      ? Math.min(h * 0.58 - block / 2, chestBottom(f) - block)
+      : g.level === 'middle'
+        ? h * 0.44 - block / 2
+        : h * 0.15
   const space = ctx.measureText(' ').width
   const solid = theme.panel === 'solid'
   const padX = size * 0.32
@@ -134,7 +158,6 @@ export function drawLowerThird(f: Frame, g: LowerThirdGraphic, t: number, theme:
   const { local, exit } = envelope(g.start, g.end, t)
   const nameSize = 3.9 * u
   const roleSize = 2.4 * u
-  const bottom = h * (portrait ? 0.68 : 0.8)
 
   ctx.save()
   ctx.font = fontString(theme.font, nameSize, theme.strongWeight)
@@ -148,7 +171,8 @@ export function drawLowerThird(f: Frame, g: LowerThirdGraphic, t: number, theme:
   const barWidth = 0.7 * u
   const height = role ? nameSize * 1.25 + roleSize * 1.6 + 1.6 * u : nameSize * 1.25 + 2.2 * u
   const width = Math.max(nameWidth, roleWidth) + padX * 2
-  const top = bottom - height
+  // 세로 영상: 기본은 맨 아래 줄(자막 바로 위 — 그 위의 가슴 높이는 숫자·목록이 내려올 자리로 비워 둔다), level 이 'top' 이면 위쪽
+  const top = !portrait ? h * 0.8 - height : g.level === 'top' ? h * TALL_TOP : h * TALL_TAG_BOTTOM - height
   // 가로 영상에서 side 가 'right' 면 오른쪽 끝에(얼굴을 피해), 아니면 왼쪽
   const x = portrait ? w * 0.07 : g.side === 'right' ? w * 0.95 - width - barWidth : w * 0.05
 
@@ -194,7 +218,6 @@ export function drawStat(f: Frame, g: StatGraphic, t: number, theme: Theme) {
   const numberSize = (ring ? 8.6 : 11.5) * u
   const labelSize = 2.7 * u
   const cx = portrait ? w / 2 : g.side === 'left' ? w * 0.26 : w * 0.74
-  const cy = h * (portrait ? 0.42 : 0.44)
   const radius = 11 * u
 
   const grow = outBack(local / 0.55, 1.4)
@@ -204,10 +227,6 @@ export function drawStat(f: Frame, g: StatGraphic, t: number, theme: Theme) {
   const text = `${g.prefix}${formatNumber(current, g.decimals)}${g.suffix}`
 
   ctx.save()
-  ctx.globalAlpha = clamp01(local / 0.2) * fade
-  ctx.translate(cx, cy)
-  ctx.scale(lerp(0.86, 1, grow), lerp(0.86, 1, grow))
-
   ctx.font = fontString(theme.display, numberSize, theme.strongWeight, false)
   const finalWidth = ctx.measureText(`${g.prefix}${formatNumber(g.value, g.decimals)}${g.suffix}`).width
   ctx.font = fontString(theme.font, labelSize, theme.bodyWeight)
@@ -219,6 +238,12 @@ export function drawStat(f: Frame, g: StatGraphic, t: number, theme: Theme) {
   const bodyHeight = ring ? radius * 2 : numberSize * 1.05
   const cardW = Math.max(ring ? radius * 2 : finalWidth, labelWidth) + 6 * u
   const cardH = bodyHeight + labelLines.length * labelSize * 1.35 + 6.5 * u
+  // 세로 영상의 높이: 기본(가운데)은 판의 가운데가 42%, 「위」·「아래」는 판의 윗변·밑변을 맞춘다
+  const cy = portrait ? tallTop(f, g.level, cardH, h * 0.42 - cardH / 2) + cardH / 2 : h * 0.44
+
+  ctx.globalAlpha = clamp01(local / 0.2) * fade
+  ctx.translate(cx, cy)
+  ctx.scale(lerp(0.86, 1, grow), lerp(0.86, 1, grow))
   fillPanel(f, theme, -cardW / 2, -cardH / 2, cardW, cardH)
 
   const bodyCenter = -cardH / 2 + 3 * u + bodyHeight / 2
@@ -260,7 +285,7 @@ export function drawBars(f: Frame, g: BarsGraphic, t: number, theme: Theme) {
   const titleBlock = g.title ? titleSize * 1.6 : 0
   const height = pad * 2 + titleBlock + rowH * items.length
   const x = portrait ? (w - width) / 2 : g.side === 'left' ? w * 0.06 : w * 0.94 - width
-  const y = portrait ? h * 0.3 : (h - height) / 2
+  const y = portrait ? tallTop(f, g.level, height, h * 0.3) : (h - height) / 2
 
   ctx.save()
   ctx.globalAlpha = clamp01(local / 0.25) * outCubic(exit)
@@ -322,7 +347,7 @@ export function drawList(f: Frame, g: ListGraphic, t: number, theme: Theme) {
   const titleBlock = titleLines.length > 0 ? titleSize * 1.9 + (titleLines.length - 1) * titleLineH : 0
   const height = pad * 2 + titleBlock + rows.reduce((sum, lines) => sum + rowHeight(lines), 0)
   const x = portrait ? (w - width) / 2 : g.side === 'right' ? w * 0.94 - width : w * 0.06
-  const y = portrait ? h * 0.24 : (h - height) / 2
+  const y = portrait ? tallTop(f, g.level, height, h * 0.24) : (h - height) / 2
 
   ctx.globalAlpha = clamp01(local / 0.25) * outCubic(exit)
   fillPanel(f, theme, x, y, width * outQuart(local / 0.45), height)
@@ -438,7 +463,7 @@ export function drawQuote(f: Frame, g: QuoteGraphic, t: number, theme: Theme) {
   const height = lines.length * lineH + (g.author ? authorSize * 2.6 : 0) + 8 * u
   const width = Math.max(...lines.map((line) => ctx.measureText(line).width)) + 8 * u
   const x = (w - width) / 2
-  const y = (h - height) / 2 - (portrait ? h * 0.04 : 0)
+  const y = portrait ? tallTop(f, g.level, height, (h - height) / 2 - h * 0.04) : (h - height) / 2
   ctx.globalAlpha = outCubic(exit)
   fillPanel(f, theme, x, y, width, height)
   ctx.fillStyle = theme.accent

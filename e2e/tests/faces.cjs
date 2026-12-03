@@ -1,10 +1,11 @@
-// 그래픽이 얼굴을 가리지 않게(src/faces): 실제 크롬에서 예시 영상의 얼굴을 찾아(브라우저 안 UltraFace) 그래픽의 쪽을 정하는지.
+// 그래픽이 얼굴을 가리지 않게(src/faces): 실제 크롬에서 예시 영상의 얼굴을 찾아(브라우저 안 UltraFace) 그래픽의 자리(가로 영상은 쪽, 세로 영상은 높이)를 정하는지.
 //  1. 사람이 오른쪽에 앉은 영상(podcast-a): 오른쪽에 놓이던 숫자가 왼쪽으로, 왼쪽의 제목·이름표·목록은 그대로 — 그리는 그림도 왼쪽
 //  1b. 같은 때 보이는 이름표와 5칸 차트: 차트가 왼쪽으로 가면서 이름표가 오른쪽 아래로 비켜 선다(겹치지 않게)
 //  2. 「위치」에서 오른쪽으로 바꾸면 그대로(다시 옮기지 않는다)
 //  3. 사람이 가운데인 영상(explainer): 숫자는 오른쪽 그대로
-//  4. 세로 영상(shorts-a): 얼굴을 찾지 않고(파일도 받지 않는다) 「위치」 칸이 없다
-//  5. 한국어 화면의 「위치」 이름
+//  4. 세로 영상(shorts-a, 얼굴이 화면 위쪽): 숫자·제목·목록이 얼굴 아래(가슴 높이)로 내려가고 이름표는 맨 아래 그대로 — 그리는 그림도.
+//     「위치」는 위·가운데·아래(이름표는 위·아래)이고, 손으로 「위」를 고르면 그대로 둔다
+//  5. 한국어 화면의 「위치」 이름(가로: 왼쪽·오른쪽, 세로: 위·가운데·아래)
 //  6. 예시 영상은 얼굴 자리를 정한 뒤 저절로 재생한다(멈춘 0초에는 그래픽이 아직 들어오기 전이다) — 먼저 재생·정지를 누르면,
 //     「움직임 줄이기」면 틀지 않는다
 const { chromium } = require('playwright')
@@ -75,6 +76,28 @@ const SAMPLE = { explainer: 0, 'shorts-a': 2, 'podcast-a': 4 }
     })
   }
 
+  /** 그래픽 판에서 높이 from~to(0~1) 띠에 그려진 점의 수 */
+  async function inkInBand(page, time, from, to) {
+    await page.evaluate((t) => {
+      const video = document.querySelector('video')
+      video.pause()
+      video.currentTime = t
+    }, time)
+    await page.waitForTimeout(700)
+    return page.evaluate(
+      ([a, b]) => {
+        const canvas = document.querySelector('.ed-frame canvas')
+        const { width, height } = canvas
+        const top = Math.round(height * a)
+        const data = canvas.getContext('2d').getImageData(0, top, width, Math.round(height * b) - top).data
+        let count = 0
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 40) count++
+        return count
+      },
+      [from, to],
+    )
+  }
+
   // ── 1. 사람이 오른쪽(podcast-a) ──
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })).newPage()
   watch(page, 'podcast-a')
@@ -135,13 +158,34 @@ const SAMPLE = { explainer: 0, 'shorts-a': 2, 'podcast-a': 4 }
   await middle.waitForSelector('.ed-frame[data-faces=done]', { timeout: 30000 })
   ok('3 face in the middle: the counter stays right', (await sideOf(middle, 'Counter')) === 'right')
 
-  // ── 4. 세로 영상 ──
+  // ── 4. 세로 영상(shorts-a): 얼굴이 화면 위쪽(높이의 12~39%)에 있다 ──
   const tall = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })).newPage()
   watch(tall, 'shorts-a')
+  const tallStarted = Date.now()
   const tallAsked = await openSample(tall, 'shorts-a')
-  await tall.waitForTimeout(3000)
-  ok('4 portrait video: no position choice', (await sideOf(tall, 'Counter')) === null && (await tall.locator('.ed-frame[data-faces]').count()) === 0)
-  ok('4 portrait video: face files are not downloaded', tallAsked.length === 0, tallAsked.join(' '))
+  const tallStat = await waitSide(tall, 'Counter', 'bottom')
+  ok('4 portrait video: the counter drops below the face', tallStat === 'bottom', `${tallStat} after ${((Date.now() - tallStarted) / 1000).toFixed(1)}s`)
+  const tallOthers = [await sideOf(tall, 'Title'), await sideOf(tall, 'Checklist'), await sideOf(tall, 'Name tag')]
+  ok('4 title and checklist too; the name tag stays at the bottom', tallOthers.join(',') === 'bottom,bottom,bottom', tallOthers.join(','))
+  ok('4 portrait video: face files come from this site', ['faces.worker', 'ultraface-rfb-320', 'ort-wasm-simd-threaded-'].every((name) => tallAsked.some((file) => file.startsWith(name))), tallAsked.join(' '))
+  await tall.locator('.block[aria-label^="Counter"]').first().click()
+  const levels = await tall.locator('[data-testid=graphic-side] option').allInnerTexts()
+  await tall.locator('.block[aria-label^="Name tag"]').first().click()
+  const tagLevels = await tall.locator('[data-testid=graphic-side] option').allInnerTexts()
+  ok('4 position is Top / Middle / Bottom (a name tag: Top / Bottom)', levels.join(',') === 'Top,Middle,Bottom' && tagLevels.join(',') === 'Top,Bottom', `${levels} | ${tagLevels}`)
+  const tallCounter = await tall.locator('.block[aria-label^="Counter"]').first().getAttribute('aria-label')
+  const tallAt = Number(/(\d+\.\d)–/.exec(tallCounter)[1]) + 0.9
+  const onFace = await inkInBand(tall, tallAt, 0.1, 0.4)
+  const onChest = await inkInBand(tall, tallAt, 0.42, 0.69)
+  ok('4 nothing is drawn at face height; the counter is drawn at chest height', onFace === 0 && onChest > 500, `face band ${onFace}, chest band ${onChest}`)
+  await tall.locator('.ed-frame').screenshot({ path: `${OUT}/shorts-a-below-face.png` })
+  await tall.locator('.block[aria-label^="Counter"]').first().click()
+  const tallHint = await tall.locator('[data-testid=graphic-side]').locator('xpath=..').locator('small').innerText()
+  ok('4 the hint talks about the height', /height that keeps the speaker’s face clear/.test(tallHint), tallHint)
+  await tall.locator('[data-testid=graphic-side]').selectOption('top')
+  await tall.waitForTimeout(1500)
+  const chosenTop = await inkInBand(tall, tallAt, 0.1, 0.32)
+  ok('4 choosing Top keeps it at the top', (await sideOf(tall, 'Counter')) === 'top' && chosenTop > 500, `top band ${chosenTop}`)
 
   // ── 5. 한국어 ──
   const ko = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' })).newPage()
@@ -151,6 +195,12 @@ const SAMPLE = { explainer: 0, 'shorts-a': 2, 'podcast-a': 4 }
   const label = await ko.locator('[data-testid=graphic-side]').locator('xpath=..').locator('span').first().innerText()
   const options = await ko.locator('[data-testid=graphic-side] option').allInnerTexts()
   ok('5 Korean: 위치 · 왼쪽/오른쪽', koSide === 'left' && label === '위치' && options.join(',') === '왼쪽,오른쪽', `${koSide} ${label} ${options}`)
+  const koTall = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' })).newPage()
+  watch(koTall, 'ko-tall')
+  await openSample(koTall, 'shorts-a', '/ko/app')
+  const koLevel = await waitSide(koTall, '숫자', 'bottom')
+  const koLevels = await koTall.locator('[data-testid=graphic-side] option').allInnerTexts()
+  ok('5 Korean portrait: 위/가운데/아래', koLevel === 'bottom' && koLevels.join(',') === '위,가운데,아래', `${koLevel} ${koLevels}`)
 
   // 6. 저절로 재생: 처음 재생될 때 얼굴 자리가 이미 정해져 있었는지 적어 둔다(재생 사건은 위로 올라가지 않아 잡는 단계에서 듣는다)
   const firstPlay = () => {

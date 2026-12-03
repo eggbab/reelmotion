@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Graphic } from '../motion/types'
-import { applyOps, compactGraphics, validateOps } from './assist'
+import { applyOps, compactGraphics, parseAssistState, validateOps } from './assist'
 import type { AssistState } from './assist'
 
 const graphics: Graphic[] = [
@@ -37,6 +37,54 @@ describe('validateOps (AI 가 준 고치기 검사)', () => {
     const after = applyOps({ graphics, theme: 'neon', script: '', duration: 12 }, ops, () => 'x')
     expect(after.graphics.find((graphic) => graphic.id === 'g3')?.side).toBe('left')
     expect(compactGraphics([{ ...graphics[2], side: 'right' }])[0]).toMatchObject({ side: 'right' })
+  })
+
+  it('놓이는 높이(level)는 위·가운데·아래만(이름표는 위·아래만), 높이를 고르는 그래픽에만', () => {
+    const quote: Graphic = { id: 'g6', kind: 'quote', start: 10, end: 12, text: 'Sleep first.', author: '' }
+    const tall: AssistState = { ...state, portrait: true, graphics: compactGraphics([...graphics, quote]) }
+    const ops = validateOps(
+      {
+        ops: [
+          { op: 'update', id: 'g3', fields: { level: 'top' } },
+          { op: 'update', id: 'g1', fields: { level: 'left' } },
+          { op: 'update', id: 'g2', fields: { level: 'middle' } },
+          { op: 'update', id: 'g2', fields: { level: 'top' } },
+          { op: 'update', id: 'g6', fields: { level: 'bottom' } },
+          { op: 'update', id: 'g5', fields: { level: 'top' } },
+        ],
+      },
+      tall,
+    )
+    expect(ops).toEqual([
+      { op: 'update', id: 'g3', fields: { level: 'top' } },
+      { op: 'update', id: 'g2', fields: { level: 'top' } },
+      { op: 'update', id: 'g6', fields: { level: 'bottom' } },
+    ])
+    const after = applyOps({ graphics: [...graphics, quote], theme: 'neon', script: '', duration: 12 }, ops, () => 'x')
+    expect(after.graphics.find((graphic) => graphic.id === 'g3')?.level).toBe('top')
+    expect(compactGraphics([{ ...graphics[2], level: 'bottom' }])[0]).toMatchObject({ level: 'bottom' })
+  })
+
+  it('영상 모양에 맞지 않는 자리는 버린다: 세로 영상의 쪽(side), 가로 영상의 높이(level)', () => {
+    const both = { ops: [{ op: 'update', id: 'g3', fields: { side: 'left', level: 'top' } }] }
+    expect(validateOps(both, { ...state, portrait: true })).toEqual([{ op: 'update', id: 'g3', fields: { level: 'top' } }])
+    expect(validateOps(both, { ...state, portrait: false })).toEqual([{ op: 'update', id: 'g3', fields: { side: 'left' } }])
+    // 영상 모양을 모르면(옛 편집기) 둘 다 받는다
+    expect(validateOps(both, state)).toEqual([{ op: 'update', id: 'g3', fields: { side: 'left', level: 'top' } }])
+    // 맞지 않는 자리만 고치려던 것은 통째로 버린다(「일부는 못 했어요」로 알린다)
+    expect(validateOps({ ops: [{ op: 'update', id: 'g3', fields: { side: 'left' } }] }, { ...state, portrait: true })).toEqual([])
+    // 새로 더할 때도 같다
+    const added = validateOps({ ops: [{ op: 'add', kind: 'stat', start: 1, end: 3, fields: { value: 5, side: 'left', level: 'bottom' } }] }, { ...state, portrait: true })
+    expect(added).toEqual([{ op: 'add', kind: 'stat', start: 1, end: 3, fields: { value: 5, level: 'bottom' } }])
+  })
+
+  it('작업 요약 검사(서버): 영상 모양(portrait)은 참·거짓만 남긴다', () => {
+    const raw = { duration: 12, theme: 'neon', script: 'hi', graphics: [{ id: 'g3', kind: 'stat', start: 4, end: 7, value: 37, level: 'bottom', side: 'left' }] }
+    expect(parseAssistState({ ...raw, portrait: true })).toMatchObject({ portrait: true, graphics: [{ id: 'g3', level: 'bottom' }] })
+    expect(parseAssistState({ ...raw, portrait: true })!.graphics[0]).not.toHaveProperty('side')
+    expect(parseAssistState({ ...raw, portrait: false })).toMatchObject({ portrait: false, graphics: [{ id: 'g3', side: 'left' }] })
+    expect(parseAssistState({ ...raw, portrait: 'yes' })).not.toHaveProperty('portrait')
+    expect(parseAssistState(raw)).toMatchObject({ graphics: [{ id: 'g3', side: 'left', level: 'bottom' }] })
   })
 
   it('바른 고치기는 남기고, 없는 그래픽·모르는 칸·틀린 값은 버린다', () => {

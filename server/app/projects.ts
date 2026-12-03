@@ -1,7 +1,7 @@
 import type { Word } from '../../src/captions/types'
 import { PROJECT_VERSION, parseProject } from '../../src/editor/projects'
 import type { ProjectSource, SavedProject } from '../../src/editor/projects'
-import type { Graphic, Side } from '../../src/motion/types'
+import type { Graphic, Level, Side } from '../../src/motion/types'
 
 /**
  * 계정에 올리는 작업의 검사와, 「내 작업」 목록에 보일 요약(2026-12-03 보안 점검 「계정 저장 검사」).
@@ -59,8 +59,9 @@ function cleanWord(value: unknown): Word | null {
 
 function cleanGraphic(value: unknown): Graphic | null {
   if (!isObject(value) || typeof value.id !== 'string' || !ID.test(value.id) || !isNumber(value.start) || !isNumber(value.end)) return null
-  const base: { id: string; start: number; end: number; side?: Side } = { id: value.id, start: value.start, end: value.end }
+  const base: { id: string; start: number; end: number; side?: Side; level?: Level } = { id: value.id, start: value.start, end: value.end }
   if (value.side === 'left' || value.side === 'right') base.side = value.side
+  if (value.level === 'top' || value.level === 'middle' || value.level === 'bottom') base.level = value.level
   switch (value.kind) {
     case 'title':
       return { ...base, kind: 'title', text: text(value.text), ...(isNumber(value.emphasis) ? { emphasis: value.emphasis } : {}) }

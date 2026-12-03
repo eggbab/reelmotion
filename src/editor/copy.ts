@@ -93,11 +93,15 @@ export type EditorCopy = {
       y: string
       author: string
       captionsHint: string
-      /** 가로 영상에서 그래픽이 놓이는 쪽(src/faces/track.ts) */
+      /** 그래픽이 놓이는 자리(src/faces/track.ts): 가로 영상은 쪽(왼쪽·오른쪽), 세로 영상은 높이(위·가운데·아래) */
       side: string
       left: string
       right: string
       sideHint: string
+      top: string
+      middle: string
+      bottom: string
+      levelHint: string
     }
   }
   lanes: string[]
@@ -286,6 +290,10 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
         left: 'Left',
         right: 'Right',
         sideHint: 'Set automatically to the side that keeps the speaker’s face clear. What you choose here stays.',
+        top: 'Top',
+        middle: 'Middle',
+        bottom: 'Bottom',
+        levelHint: 'Set automatically to the height that keeps the speaker’s face clear. What you choose here stays.',
       },
     },
     lanes: ['Titles', 'Names', 'Data', 'Captions'],
@@ -465,6 +473,10 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
         left: '왼쪽',
         right: '오른쪽',
         sideHint: '말하는 사람의 얼굴을 가리지 않는 쪽으로 저절로 정해져요. 여기서 고르면 그대로 둬요.',
+        top: '위',
+        middle: '가운데',
+        bottom: '아래',
+        levelHint: '말하는 사람의 얼굴을 가리지 않는 높이로 저절로 정해져요. 여기서 고르면 그대로 둬요.',
       },
     },
     lanes: ['제목', '이름표', '데이터', '자막'],
@@ -644,6 +656,10 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
         left: '左',
         right: '右',
         sideHint: '話している人の顔を隠さない側に自動で決まります。ここで選ぶと、そのままにします。',
+        top: '上',
+        middle: '中央',
+        bottom: '下',
+        levelHint: '話している人の顔を隠さない高さに自動で決まります。ここで選ぶと、そのままにします。',
       },
     },
     lanes: ['タイトル', '名前', 'データ', '字幕'],

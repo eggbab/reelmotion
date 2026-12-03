@@ -21,7 +21,7 @@ import { reportError } from '../errors'
 import { changeKey, emptyHistory, record, redo, undo } from './history'
 import type { Snapshot } from './history'
 import { detectFaces } from '../faces/detect'
-import { needsPlacement, placeAwayFromFaces } from '../faces/track'
+import { needsPlacement, placeAwayFromFaces, placedAt } from '../faces/track'
 import type { FaceSample, Measure } from '../faces/track'
 import { release } from '../http'
 import { direct, resolveOverlaps } from '../motion/direct'
@@ -426,18 +426,18 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const words = useMemo(() => (recognized ? retime(recognized, script) : duration > 0 ? scriptToWords(script, duration) : []), [recognized, script, duration])
   const shown = useMemo(() => syncCaptions(graphics, words), [graphics, words])
   const selected = shown.find((g) => g.id === selectedId) ?? null
-  // 그리는 쪽(src/motion/paint.ts)과 같은 기준: 세로 영상은 그래픽이 가운데라 쪽을 정할 게 없다
+  // 그리는 쪽(src/motion/paint.ts)과 같은 기준: 가로 영상은 그래픽의 쪽(왼쪽·오른쪽)을, 세로 영상은 높이(위·가운데·아래)를 정한다
   const portrait = isPortrait(size.width, size.height)
   const faceTrack = faces !== null && faces.source === source ? faces.track : null
 
-  // 얼굴 자리를 알면, 쪽이 아직 정해지지 않은 그래픽(자동으로 만든 것·AI·말로 더한 것·손으로 더한 것)의 쪽을 정한다.
-  // 한 번 정한 쪽은 다시 정하지 않는다(src/faces/track.ts). AI 되돌리기는 정한 뒤의 그래픽을 기준으로 둔다.
-  if (faceTrack && needsPlacement(graphics)) {
+  // 얼굴 자리를 알면, 자리가 아직 정해지지 않은 그래픽(자동으로 만든 것·AI·말로 더한 것·손으로 더한 것)의 자리를 정한다.
+  // 한 번 정한 자리는 다시 정하지 않는다(src/faces/track.ts). AI 되돌리기는 정한 뒤의 그래픽을 기준으로 둔다.
+  if (faceTrack && needsPlacement(graphics, portrait)) {
     // 그래픽이 차지하는 자리는 지금 스타일로 실제로 그려 보고 잰다(src/motion/measure.ts). 한 번 정할 동안 같은 것은 다시 재지 않는다.
     const drawn = new Map<string, ReturnType<Measure>>()
-    const measure: Measure = (graphic, side) => {
-      const key = `${graphic.id}:${side}`
-      if (!drawn.has(key)) drawn.set(key, measureGraphic(graphic, side, size.width / size.height, theme))
+    const measure: Measure = (graphic, spot) => {
+      const key = `${graphic.id}:${spot}`
+      if (!drawn.has(key)) drawn.set(key, measureGraphic(placedAt(graphic, spot), size.width / size.height, theme))
       return drawn.get(key) ?? null
     }
     const placed = placeAwayFromFaces(graphics, faceTrack, portrait, measure)
@@ -447,7 +447,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
     }
   }
 
-  const wantFaces = source !== null && source.kind !== 'missing' && metaFor === source && !portrait && duration > 0 && needsPlacement(graphics)
+  const wantFaces = source !== null && source.kind !== 'missing' && metaFor === source && duration > 0 && needsPlacement(graphics, portrait)
   useEffect(() => {
     if (!wantFaces || !source || (faces !== null && faces.source === source)) return
     const controller = new AbortController()
@@ -1229,6 +1229,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
                 copy={copy}
                 lang={lang}
                 doc={chatDoc}
+                portrait={portrait}
                 ready={assistReady}
                 entries={chat}
                 onEntries={setChat}

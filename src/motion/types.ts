@@ -5,10 +5,16 @@ export type GraphicKind = 'title' | 'lowerThird' | 'stat' | 'bars' | 'list' | 'c
 
 /**
  * 가로 영상에서 그래픽이 놓이는 쪽. 비면 그 종류의 기본 자리(숫자·차트는 오른쪽, 제목·이름표·목록은 왼쪽).
- * 말하는 사람의 얼굴을 가리지 않게 편집기가 정하거나(src/faces/track.ts) 사람이 고른다. 세로 영상에서는 쓰지 않는다(가운데).
+ * 말하는 사람의 얼굴을 가리지 않게 편집기가 정하거나(src/faces/track.ts) 사람이 고른다. 세로 영상에서는 쓰지 않는다(높이로 정한다 — Level).
  */
 export type Side = 'left' | 'right'
-type Base = { id: string; start: number; end: number; side?: Side }
+/**
+ * 세로 영상에서 그래픽이 놓이는 높이. 비면 그 종류의 기본 자리(제목은 위, 숫자·차트·목록·인용은 가운데, 이름표는 맨 아래).
+ * 「아래」는 자막과 이름표 바로 위(가슴 높이)다. 얼굴을 가리지 않게 편집기가 정하거나(src/faces/track.ts) 사람이 고른다.
+ * 가로 영상에서는 쓰지 않는다(쪽으로 정한다).
+ */
+export type Level = 'top' | 'middle' | 'bottom'
+type Base = { id: string; start: number; end: number; side?: Side; level?: Level }
 
 export type TitleGraphic = Base & { kind: 'title'; text: string; /** 강조할 낱말의 순번(없으면 강조 없음) */ emphasis?: number }
 export type LowerThirdGraphic = Base & { kind: 'lowerThird'; name: string; role: string }

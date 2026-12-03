@@ -15,14 +15,14 @@ const WORD: Required<Word> = { text: '안녕하세요', start: 1.25, end: 1.75, 
 type Kind = Graphic['kind']
 /** 그래픽 종류마다 모든 칸을 채운 보기 */
 const GRAPHICS: { [K in Kind]: Required<Extract<Graphic, { kind: K }>> } = {
-  title: { id: 'u101', kind: 'title', start: 0, end: 2.5, side: 'left', text: 'Three things I learned', emphasis: 1 },
-  lowerThird: { id: 'u102', kind: 'lowerThird', start: 3, end: 6, side: 'right', name: '김민아', role: '제품 디자이너' },
-  stat: { id: 'u103', kind: 'stat', start: 7, end: 9, side: 'right', value: 12.5, prefix: '$', suffix: '%', decimals: 1, label: 'faster' },
-  bars: { id: 'u104', kind: 'bars', start: 10, end: 14, side: 'left', title: '매출', unit: '억', items: [{ label: '2024', value: 3 }, { label: '2025', value: 7.5 }] },
-  list: { id: 'u105', kind: 'list', start: 15, end: 20, side: 'left', title: '準備するもの', items: ['カメラ', 'マイク'], itemTimes: [15.5, 17] },
-  callout: { id: 'u106', kind: 'callout', start: 21, end: 23, side: 'right', text: 'Here', x: 0.4, y: 0.6 },
-  quote: { id: 'u107', kind: 'quote', start: 24, end: 28, side: 'left', text: 'Make it simple.', author: 'Someone' },
-  captions: { id: 'u108', kind: 'captions', start: 0, end: 30, side: 'left', words: [WORD, { text: 'hi', start: 2, end: 2.2 } as Required<Word>] },
+  title: { id: 'u101', kind: 'title', start: 0, end: 2.5, side: 'left', level: 'bottom', text: 'Three things I learned', emphasis: 1 },
+  lowerThird: { id: 'u102', kind: 'lowerThird', start: 3, end: 6, side: 'right', level: 'top', name: '김민아', role: '제품 디자이너' },
+  stat: { id: 'u103', kind: 'stat', start: 7, end: 9, side: 'right', level: 'bottom', value: 12.5, prefix: '$', suffix: '%', decimals: 1, label: 'faster' },
+  bars: { id: 'u104', kind: 'bars', start: 10, end: 14, side: 'left', level: 'middle', title: '매출', unit: '억', items: [{ label: '2024', value: 3 }, { label: '2025', value: 7.5 }] },
+  list: { id: 'u105', kind: 'list', start: 15, end: 20, side: 'left', level: 'top', title: '準備するもの', items: ['カメラ', 'マイク'], itemTimes: [15.5, 17] },
+  callout: { id: 'u106', kind: 'callout', start: 21, end: 23, side: 'right', level: 'middle', text: 'Here', x: 0.4, y: 0.6 },
+  quote: { id: 'u107', kind: 'quote', start: 24, end: 28, side: 'left', level: 'bottom', text: 'Make it simple.', author: 'Someone' },
+  captions: { id: 'u108', kind: 'captions', start: 0, end: 30, side: 'left', level: 'top', words: [WORD, { text: 'hi', start: 2, end: 2.2 } as Required<Word>] },
 }
 
 const FILE: Required<Extract<ProjectSource, { kind: 'file' }>> = { kind: 'file', name: 'talk.mp4', size: 123_456_789, type: 'video/mp4', lastModified: 1_799_000_000_000 }
@@ -140,7 +140,7 @@ describe('계정에 올리는 작업 검사', () => {
       { id: 'd', kind: 'list', start: 0, end: 1, title: 'T', items: ['one', 5, null, 'two'], itemTimes: 'soon' },
       { id: 'e', kind: 'callout', start: 0, end: 1, text: 'here', x: 'left', y: 2 },
       { id: 'f', kind: 'captions', start: 0, end: 1, words: [{ text: 'ok', start: 0, end: 1, junk: 1 }, { text: 5, start: 0, end: 1 }, 'x'] },
-      { id: 'g', kind: 'quote', start: 0, end: 1, text: 'q', author: 7, side: 'middle' },
+      { id: 'g', kind: 'quote', start: 0, end: 1, text: 'q', author: 7, side: 'middle', level: 'left' },
       { id: 'h', kind: 'lowerThird', start: 0, end: 1 },
     ]
     const checked = checkProject({ ...full(), graphics }, NOW)!

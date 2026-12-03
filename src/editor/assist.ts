@@ -18,7 +18,8 @@ export type AssistOp =
 /** AI 에게 보내는 그래픽 요약(자막 낱말·항목 시각 없이) */
 export type CompactGraphic = { id: string; kind: GraphicKind; start: number; end: number } & GraphicFields
 
-export type AssistState = { duration: number; theme: ThemeId; script: string; graphics: CompactGraphic[] }
+/** portrait: 세로 영상인가(그래픽 자리를 높이로 고른다). 없으면 모른다 — 쪽·높이를 둘 다 받는다 */
+export type AssistState = { duration: number; theme: ThemeId; script: string; graphics: CompactGraphic[]; portrait?: boolean }
 
 export const MAX_OPS = 12
 export const MAX_INSTRUCTION = 500
@@ -26,19 +27,24 @@ const MAX_TEXT = 120
 const MAX_ITEMS = 8
 const MIN_LENGTH = 0.3
 
-type FieldKind = 'text' | 'optionalText' | 'number' | 'decimals' | 'ratio' | 'texts' | 'bars' | 'side'
+type FieldKind = 'text' | 'optionalText' | 'number' | 'decimals' | 'ratio' | 'texts' | 'bars' | 'side' | 'level' | 'edge'
 
-/** 그래픽 종류별로 고칠 수 있는 칸. 시간(start·end)은 모두 고칠 수 있다. side 는 가로 영상에서 놓이는 쪽(src/faces/track.ts). */
+/**
+ * 그래픽 종류별로 고칠 수 있는 칸. 시간(start·end)은 모두 고칠 수 있다.
+ * side 는 가로 영상에서 놓이는 쪽, level 은 세로 영상에서 놓이는 높이(이름표는 위·아래만 — edge). 둘 다 src/faces/track.ts.
+ */
 export const FIELDS: Record<GraphicKind, Record<string, FieldKind>> = {
-  title: { text: 'text', side: 'side' },
-  lowerThird: { name: 'text', role: 'optionalText', side: 'side' },
-  stat: { value: 'number', prefix: 'optionalText', suffix: 'optionalText', decimals: 'decimals', label: 'optionalText', side: 'side' },
-  bars: { title: 'optionalText', unit: 'optionalText', items: 'bars', side: 'side' },
-  list: { title: 'optionalText', items: 'texts', side: 'side' },
+  title: { text: 'text', side: 'side', level: 'level' },
+  lowerThird: { name: 'text', role: 'optionalText', side: 'side', level: 'edge' },
+  stat: { value: 'number', prefix: 'optionalText', suffix: 'optionalText', decimals: 'decimals', label: 'optionalText', side: 'side', level: 'level' },
+  bars: { title: 'optionalText', unit: 'optionalText', items: 'bars', side: 'side', level: 'level' },
+  list: { title: 'optionalText', items: 'texts', side: 'side', level: 'level' },
   callout: { text: 'text', x: 'ratio', y: 'ratio' },
-  quote: { text: 'text', author: 'optionalText' },
+  quote: { text: 'text', author: 'optionalText', level: 'level' },
   captions: {},
 }
+/** 영상 모양에 맞지 않아 아무것도 바꾸지 못하는 자리 칸인가(세로 영상의 쪽 · 가로 영상의 높이). 모양을 모르면 둘 다 둔다 */
+const wrongShape = (fieldKind: FieldKind, portrait: boolean | undefined) => (portrait === true && fieldKind === 'side') || (portrait === false && (fieldKind === 'level' || fieldKind === 'edge'))
 
 const KINDS = Object.keys(FIELDS) as GraphicKind[]
 const THEME_IDS = new Set<string>(THEMES.map((theme) => theme.id))
@@ -75,6 +81,10 @@ function cleanField(kind: FieldKind, value: unknown): unknown {
       return isNumber(value) ? clamp(value, 0, 1) : undefined
     case 'side':
       return value === 'left' || value === 'right' ? value : undefined
+    case 'level':
+      return value === 'top' || value === 'middle' || value === 'bottom' ? value : undefined
+    case 'edge':
+      return value === 'top' || value === 'bottom' ? value : undefined
     case 'texts': {
       if (!Array.isArray(value)) return undefined
       const items = value.map((item) => cleanText(item, true)).filter((item): item is string => item !== undefined)
@@ -96,11 +106,11 @@ function cleanField(kind: FieldKind, value: unknown): unknown {
  * 칸 검사: 그 종류가 가진 칸만, 형식이 맞는 값만. 시간은 영상 안으로, 너무 짧으면 버린다.
  * 시작이나 끝 하나만 바꾸면(「2초 늦게」) 다른 하나는 지금 값(current)을 쓴다.
  */
-function cleanFields(kind: GraphicKind, raw: unknown, duration: number, current?: { start: number; end: number }): GraphicFields {
+function cleanFields(kind: GraphicKind, raw: unknown, duration: number, portrait: boolean | undefined, current?: { start: number; end: number }): GraphicFields {
   const fields: GraphicFields = {}
   if (!isObject(raw)) return fields
   for (const [key, fieldKind] of Object.entries(FIELDS[kind])) {
-    if (!(key in raw)) continue
+    if (!(key in raw) || wrongShape(fieldKind, portrait)) continue
     const value = cleanField(fieldKind, raw[key])
     if (value !== undefined) fields[key] = value
   }
@@ -122,7 +132,7 @@ export function validateOps(raw: unknown, state: AssistState): AssistOp[] {
       const fields = isObject(item.fields) ? { ...item.fields } : {}
       // 시간을 바깥(start·end)에 둔 경우도 받는다.
       if (isNumber(item.start) && isNumber(item.end) && !('start' in fields)) Object.assign(fields, { start: item.start, end: item.end })
-      const cleaned = cleanFields(graphic.kind, fields, state.duration, graphic)
+      const cleaned = cleanFields(graphic.kind, fields, state.duration, state.portrait, graphic)
       // 남은 칸이 없으면 바꿀 것이 없다.
       if (Object.keys(cleaned).length > 0) ops.push({ op: 'update', id: item.id, fields: cleaned })
     } else if (item.op === 'add' && KINDS.includes(item.kind as GraphicKind) && isNumber(item.start) && isNumber(item.end)) {
@@ -130,7 +140,7 @@ export function validateOps(raw: unknown, state: AssistState): AssistOp[] {
       const start = clamp(item.start, 0, state.duration)
       const end = clamp(item.end, 0, state.duration)
       if (end - start < MIN_LENGTH) continue
-      const fields = cleanFields(kind, item.fields, state.duration)
+      const fields = cleanFields(kind, item.fields, state.duration, state.portrait)
       delete fields.start
       delete fields.end
       ops.push({ op: 'add', kind, start, end, fields })
@@ -184,12 +194,13 @@ export function parseAssistState(raw: unknown): AssistState | null {
   if (!isObject(raw) || !isNumber(raw.duration) || raw.duration <= 0 || typeof raw.script !== 'string' || !Array.isArray(raw.graphics)) return null
   if (typeof raw.theme !== 'string' || !THEME_IDS.has(raw.theme)) return null
   const duration = Math.min(raw.duration, 4 * 60 * 60)
+  const portrait = typeof raw.portrait === 'boolean' ? raw.portrait : undefined
   const graphics: CompactGraphic[] = []
   for (const item of raw.graphics.slice(0, MAX_GRAPHICS)) {
     if (!isObject(item) || typeof item.id !== 'string' || !KINDS.includes(item.kind as GraphicKind) || !isNumber(item.start) || !isNumber(item.end)) continue
     const kind = item.kind as GraphicKind
-    const fields = cleanFields(kind, item, duration)
+    const fields = cleanFields(kind, item, duration, portrait)
     graphics.push({ ...fields, id: item.id.slice(0, 40), kind, start: round1(clamp(item.start, 0, duration)), end: round1(clamp(item.end, 0, duration)) })
   }
-  return { duration, theme: raw.theme as ThemeId, script: raw.script.slice(0, MAX_SCRIPT), graphics }
+  return { duration, theme: raw.theme as ThemeId, script: raw.script.slice(0, MAX_SCRIPT), graphics, ...(portrait === undefined ? {} : { portrait }) }
 }

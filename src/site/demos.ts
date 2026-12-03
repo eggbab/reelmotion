@@ -163,8 +163,9 @@ export function demo(id: DemoId, lang: Lang, theme?: ThemeId): Demo {
         clip: 'shorts-a',
         theme: theme ?? (lang === 'ko' ? 'seoul' : lang === 'ja' ? 'tokyo' : 'bold'),
         graphics: [
-          { id: 'a', kind: 'title', start: 0.2, end: 3.6, text: x.shortsTitle, emphasis: lang === 'en' ? 4 : undefined },
-          { id: 'b', kind: 'stat', start: 3.8, end: 7, value: 2.5, prefix: '', suffix: 'x', decimals: 1, label: x.shortsStat },
+          // 얼굴이 화면 위쪽에 있어 제목과 숫자는 가슴 높이에(편집기의 얼굴 피하기와 같은 판단 — src/faces/track.ts)
+          { id: 'a', kind: 'title', start: 0.2, end: 3.6, text: x.shortsTitle, emphasis: lang === 'en' ? 4 : undefined, level: 'bottom' },
+          { id: 'b', kind: 'stat', start: 3.8, end: 7, value: 2.5, prefix: '', suffix: 'x', decimals: 1, label: x.shortsStat, level: 'bottom' },
           captions('c', x.shortsCaptions, 6.8, 9.8),
         ],
       }

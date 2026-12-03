@@ -81,7 +81,34 @@ const LANGUAGE: Record<Lang, string> = { en: 'English', ko: 'Korean', ja: 'Japan
 /** 사이트 글과 같은 말투: 한국어는 해요체, 일본어는 です・ます. */
 const TONE: Record<Lang, string> = { en: '', ko: ' (해요체, for example "바꿨어요", never "변경했습니다")', ja: ' (です・ます調, for example "変更しました")' }
 
-export function systemPrompt(lang: Lang): string {
+/**
+ * 그래픽 자리를 알려 주는 말. 영상 모양에 맞는 칸 하나만 알려 준다(작은 모델이 쓸 수 없는 칸을 고르지 않게):
+ * 세로 영상은 높이(level), 가로 영상은 쪽(side). 모양을 모르면(이 기능 전에 열어 둔 편집기) 지금까지처럼 쪽만.
+ */
+function placement(portrait: boolean | undefined): { most: string; quote: string; note: string } {
+  if (portrait === true) {
+    return {
+      most: ', level',
+      quote: ', level',
+      note: '"level" is "top", "middle" or "bottom": how high on this portrait video the graphic sits ("bottom" is chest height, just above the captions; a name tag takes only "top" or "bottom"). The editor first picks the height that keeps the speaker\'s face clear. On a portrait video only a callout can move left or right.',
+    }
+  }
+  if (portrait === false) {
+    return {
+      most: ', side',
+      quote: '',
+      note: '"side" is "left" or "right": which side of this landscape video the graphic sits on. The editor first puts it on the side away from the speaker\'s face. On a landscape video only a callout can move up or down.',
+    }
+  }
+  return {
+    most: ', side',
+    quote: '',
+    note: '"side" is "left" or "right": which side of a landscape video the graphic sits on. The editor first puts it on the side away from the speaker\'s face; in a portrait video graphics are always centered, so "side" changes nothing there.',
+  }
+}
+
+export function systemPrompt(lang: Lang, portrait?: boolean): string {
+  const place = placement(portrait)
   return `You are the editing assistant inside ReelMotion, a video editor that places motion graphics on a talking video.
 You receive the current project and one instruction from the user. Respond with JSON only:
 {"reply": "<one short sentence in ${LANGUAGE[lang]} saying what you changed>", "ops": [<operations>]}
@@ -94,15 +121,15 @@ Operations:
 - {"op":"replace","find":"<exact text from the transcript>","replace":"<new text>"} fix words in the transcript (captions follow it)
 
 Graphic kinds and their fields:
-- title: text, side
-- lowerThird (name tag): name, role, side
-- stat (counter): value (a number), prefix, suffix (like "%" or "x"), decimals, label, side
-- bars (bar chart): title, unit, items [{"label": "...", "value": 12}], side
-- list (checklist): title, items ["...", "..."], side
+- title: text${place.most}
+- lowerThird (name tag): name, role${place.most}
+- stat (counter): value (a number), prefix, suffix (like "%" or "x"), decimals, label${place.most}
+- bars (bar chart): title, unit, items [{"label": "...", "value": 12}]${place.most}
+- list (checklist): title, items ["...", "..."]${place.most}
 - callout (pointer): text, x, y (position on the screen from 0 to 1)
-- quote: text, author
+- quote: text, author${place.quote}
 - captions: only start and end; the words come from the transcript
-"side" is "left" or "right": which side of a landscape video the graphic sits on. The editor first puts it on the side away from the speaker's face; in a portrait video graphics are always centered, so "side" changes nothing there.
+${place.note}
 
 Styles: clean (plain white), neon (glowing colors), bold (thick and colorful), editorial (magazine, serif), seoul (Korean variety-show captions), tokyo (Japanese TV telop).
 
@@ -121,13 +148,15 @@ const EXAMPLE_REPLY: Record<Lang, string> = {
 }
 
 export function userPrompt(state: AssistState, instruction: string): string {
-  const project = { duration: Math.round(state.duration * 10) / 10, style: state.theme, graphics: state.graphics, transcript: state.script }
+  const video = state.portrait === undefined ? {} : { video: state.portrait ? 'portrait' : 'landscape' }
+  const project = { ...video, duration: Math.round(state.duration * 10) / 10, style: state.theme, graphics: state.graphics, transcript: state.script }
   return `Project:\n${JSON.stringify(project)}\n\nInstruction: ${instruction}`
 }
 
 /** 한 번 보여 주는 예(작은 모델이 꼴을 잘 따르게). */
 export function buildMessages(state: AssistState, instruction: string, lang: Lang): ChatMessage[] {
   const example: AssistState = {
+    ...(state.portrait === undefined ? {} : { portrait: state.portrait }),
     duration: 10,
     theme: 'neon',
     script: 'Three habits for better sleep. Most people fall asleep 37% faster.',
@@ -137,7 +166,7 @@ export function buildMessages(state: AssistState, instruction: string, lang: Lan
     ],
   }
   return [
-    { role: 'system', content: systemPrompt(lang) },
+    { role: 'system', content: systemPrompt(lang, state.portrait) },
     { role: 'user', content: userPrompt(example, 'make the number 40 and use the Seoul style') },
     { role: 'assistant', content: JSON.stringify({ reply: EXAMPLE_REPLY[lang], ops: [{ op: 'update', id: 'b', fields: { value: 40 } }, { op: 'theme', theme: 'seoul' }] }) },
     { role: 'user', content: userPrompt(state, instruction) },

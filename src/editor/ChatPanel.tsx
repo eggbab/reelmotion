@@ -21,6 +21,8 @@ type Props = {
   copy: EditorCopy
   lang: Lang
   doc: ChatDoc
+  /** 세로 영상인가: 그래픽 자리를 높이(위·가운데·아래)로 고친다. 가로 영상은 쪽(왼쪽·오른쪽)으로 */
+  portrait: boolean
   ready: boolean | null
   entries: ChatEntry[]
   onEntries: (update: (entries: ChatEntry[]) => ChatEntry[]) => void
@@ -31,9 +33,9 @@ type Props = {
 
 type Answer = { reply: string; ops: AssistOp[]; dropped: number }
 
-async function ask(instruction: string, lang: Lang, doc: ChatDoc): Promise<{ answer: Answer } | { error: 'busy' | 'limited' | 'unavailable' | 'failed' }> {
+async function ask(instruction: string, lang: Lang, doc: ChatDoc, portrait: boolean): Promise<{ answer: Answer } | { error: 'busy' | 'limited' | 'unavailable' | 'failed' }> {
   try {
-    const state = { duration: doc.duration, theme: doc.theme, script: doc.script, graphics: compactGraphics(doc.graphics) }
+    const state = { duration: doc.duration, theme: doc.theme, script: doc.script, graphics: compactGraphics(doc.graphics), portrait }
     const response = await fetch('/api/assist/edit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ instruction, lang, state }) })
     if (response.status === 503) {
       const body = (await response.json().catch(() => ({}))) as { error?: string }
@@ -54,7 +56,7 @@ async function ask(instruction: string, lang: Lang, doc: ChatDoc): Promise<{ ans
 const sameDoc = (a: ChatDoc, b: ChatDoc) => a.graphics === b.graphics && a.theme === b.theme && a.script === b.script
 
 /** 말로 고치기: 적은 말을 우리 서버의 AI 가 그래픽 고치기로 바꾸고, 편집기가 검사해 적용한다. 마지막 고치기는 되돌릴 수 있다. */
-export function ChatPanel({ copy, lang, doc, ready, entries, onEntries, onApply, onRestore }: Props) {
+export function ChatPanel({ copy, lang, doc, portrait, ready, entries, onEntries, onApply, onRestore }: Props) {
   const t = copy.chat
   const [text, setText] = useState('')
   const [thinking, setThinking] = useState(false)
@@ -65,7 +67,7 @@ export function ChatPanel({ copy, lang, doc, ready, entries, onEntries, onApply,
     setText('')
     setThinking(true)
     onEntries((list) => [...list, { role: 'user', text: clean }])
-    const result = await ask(clean, lang, doc)
+    const result = await ask(clean, lang, doc, portrait)
     setThinking(false)
     if ('error' in result) {
       onEntries((list) => [...list, { role: 'error', text: t[result.error] }])
