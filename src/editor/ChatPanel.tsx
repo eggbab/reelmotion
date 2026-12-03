@@ -11,10 +11,13 @@ import type { EditorCopy } from './copy'
 /** 편집기가 말로 고치기에 넘겨주는 지금 작업. */
 export type ChatDoc = { graphics: Graphic[]; theme: ThemeId; script: string; duration: number }
 
-/** 대화 한 줄. 고친 답에는 되돌릴 때 쓸 고치기 전 상태(before)와 고친 뒤 상태(after)를 둔다. */
+/**
+ * 대화 한 줄. 고친 답에는 되돌릴 때 쓸 고치기 전 상태(before)와 고친 뒤 상태(after)를 둔다.
+ * unchanged: 답은 왔지만 바뀐 것이 없다(할 수 없는 일 · 같은 값으로 바꾸기) — 답 문장이 뭐라고 하든 그렇게 알린다.
+ */
 export type ChatEntry =
   | { role: 'user'; text: string }
-  | { role: 'assistant'; text: string; partial: boolean; before?: ChatDoc; after?: ChatDoc; undone?: boolean }
+  | { role: 'assistant'; text: string; partial: boolean; unchanged?: boolean; before?: ChatDoc; after?: ChatDoc; undone?: boolean }
   | { role: 'error'; text: string }
 
 type Props = {
@@ -26,8 +29,8 @@ type Props = {
   ready: boolean | null
   entries: ChatEntry[]
   onEntries: (update: (entries: ChatEntry[]) => ChatEntry[]) => void
-  /** 고치기를 지금(답이 온 때의) 작업에 적용하고, 적용 전·후 작업을 돌려준다(되돌리기용). */
-  onApply: (ops: AssistOp[]) => { before: ChatDoc; after: ChatDoc }
+  /** 고치기를 지금(답이 온 때의) 작업에 적용하고, 적용 전·후 작업을 돌려준다(되돌리기용). 적용해도 그대로면 null(아무것도 하지 않는다). */
+  onApply: (ops: AssistOp[]) => { before: ChatDoc; after: ChatDoc } | null
   onRestore: (doc: ChatDoc) => void
 }
 
@@ -53,7 +56,8 @@ async function ask(instruction: string, lang: Lang, doc: ChatDoc, portrait: bool
   }
 }
 
-const sameDoc = (a: ChatDoc, b: ChatDoc) => a.graphics === b.graphics && a.theme === b.theme && a.script === b.script
+/** 고친 뒤로 작업을 건드리지 않았는가(그때만 되돌리기를 보인다) */
+const untouched = (a: ChatDoc, b: ChatDoc) => a.graphics === b.graphics && a.theme === b.theme && a.script === b.script
 
 /** 말로 고치기: 적은 말을 우리 서버의 AI 가 그래픽 고치기로 바꾸고, 편집기가 검사해 적용한다. 마지막 고치기는 되돌릴 수 있다. */
 export function ChatPanel({ copy, lang, doc, portrait, ready, entries, onEntries, onApply, onRestore }: Props) {
@@ -74,12 +78,13 @@ export function ChatPanel({ copy, lang, doc, portrait, ready, entries, onEntries
       return
     }
     const { answer } = result
-    if (answer.ops.length === 0) {
-      onEntries((list) => [...list, { role: 'assistant', text: answer.reply || t.failed, partial: answer.dropped > 0 }])
+    // 바뀌었는지는 답 문장이 아니라 결과로 정한다: AI 는 할 수 없는 일에도 「했어요」라고 답할 때가 있다
+    const applied = answer.ops.length > 0 ? onApply(answer.ops) : null
+    if (!applied) {
+      onEntries((list) => [...list, { role: 'assistant', text: answer.reply || t.failed, partial: false, unchanged: true }])
       return
     }
-    const { before, after } = onApply(answer.ops)
-    onEntries((list) => [...list, { role: 'assistant', text: answer.reply, partial: answer.dropped > 0, before, after }])
+    onEntries((list) => [...list, { role: 'assistant', text: answer.reply, partial: answer.dropped > 0, before: applied.before, after: applied.after }])
   }
 
   const submit = (event: FormEvent) => {
@@ -116,9 +121,10 @@ export function ChatPanel({ copy, lang, doc, portrait, ready, entries, onEntries
         {entries.map((entry, index) => (
           <li key={index} className={`chat-entry is-${entry.role}`}>
             <p>{entry.text}</p>
+            {entry.role === 'assistant' && entry.unchanged && <small>{t.unchanged}</small>}
             {entry.role === 'assistant' && entry.partial && <small>{t.partial}</small>}
             {entry.role === 'assistant' && entry.undone && <small>{t.undone}</small>}
-            {entry.role === 'assistant' && index === lastChange && entry.before && entry.after && sameDoc(entry.after, doc) && (
+            {entry.role === 'assistant' && index === lastChange && entry.before && entry.after && untouched(entry.after, doc) && (
               <button
                 type="button"
                 className="chat-undo"

@@ -48,11 +48,18 @@ const { BASE, OUT } = require('../env.cjs')
   const third = ((Date.now() - t0) / 1000).toFixed(1)
   ok('two changes at once', (await blockTexts()).some((text) => text.includes('50')), `${third}s ${(await page.locator('.chat-entry.is-assistant').last().innerText()).replace(/\n/g, ' ')}`)
 
+  // 할 수 없는 말: 아무것도 바뀌지 않고, 답 문장이 뭐라고 하든 「바뀐 것은 없어요」라고 알린다(되돌리기 단추도 없다)
+  const blocksBefore = JSON.stringify(await blockTexts())
   t0 = Date.now()
   await page.locator('.chat-input textarea').fill('오늘 날씨 어때?')
   await page.locator('.chat-input textarea').press('Enter')
   await waitReply(4)
-  ok('off-topic gets a reply without changes', true, `${((Date.now() - t0) / 1000).toFixed(1)}s ${(await page.locator('.chat-entry').last().innerText()).replace(/\n/g, ' ')}`)
+  const offTopic = page.locator('.chat-entry.is-assistant').last()
+  ok(
+    'off-topic gets a reply without changes',
+    JSON.stringify(await blockTexts()) === blocksBefore && (await offTopic.locator('small').innerText()) === '바뀐 것은 없어요.' && (await offTopic.locator('.chat-undo').count()) === 0,
+    `${((Date.now() - t0) / 1000).toFixed(1)}s ${(await offTopic.innerText()).replace(/\n/g, ' ')}`,
+  )
   ok('saved after chat edits', /저장/.test(await page.locator('.ed-save').innerText()), await page.locator('.ed-save').innerText())
   ok('no console errors', errors.length === 0, errors.join(' | '))
   await page.screenshot({ path: `${OUT}/chat-ko-2.png` })

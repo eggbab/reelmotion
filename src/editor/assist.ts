@@ -1,5 +1,5 @@
 import { THEMES } from '../motion/themes'
-import type { Graphic, GraphicKind, ThemeId } from '../motion/types'
+import type { Graphic, GraphicKind, ListGraphic, ThemeId } from '../motion/types'
 import { createGraphic } from './graphics'
 
 /**
@@ -163,9 +163,74 @@ function spreadTimes(start: number, end: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => round1(count === 1 ? first : first + ((last - first) * i) / (count - 1)))
 }
 
+/** 새 항목은 앞 항목 이만큼 뒤에 */
+const ITEM_GAP = 0.8
+/** 항목은 그래픽이 끝나기 이만큼 전에는 나타나야 읽을 틈이 있다 */
+const ITEM_TAIL = 0.3
+const round3 = (value: number) => Math.round(value * 1000) / 1000
+const sameList = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((value, i) => value === b[i])
+
+/**
+ * 목록을 고친 뒤 항목이 나타나는 시각. 자동 배치는 항목을 그 말을 하는 때에 맞춰 두므로(direct.ts) 되도록 지킨다:
+ * 글이 같은 항목은 제 시각을, 글만 바뀐 항목은 그 자리의 시각을 쓰고, 새 항목만 사이나 뒤에 놓는다.
+ * 그래픽을 통째로 옮기면 함께 옮기고, 길이를 바꿔 항목이 밖으로 나가면 같은 비율로 다시 놓는다.
+ */
+function listTimes(old: ListGraphic, next: ListGraphic): number[] | undefined {
+  const moved = old.start !== next.start || old.end !== next.end
+  if (!moved && sameList(old.items, next.items)) return old.itemTimes
+  // 시각이 없던 목록(직접 넣은 것)은 고르게
+  if (!old.itemTimes || old.itemTimes.length !== old.items.length) return spreadTimes(next.start, next.end, next.items.length)
+  const before = old.itemTimes
+  const used = new Set<number>()
+  const times: (number | null)[] = next.items.map((item) => {
+    const from = old.items.findIndex((text, index) => text === item && !used.has(index))
+    if (from < 0) return null
+    used.add(from)
+    return before[from]
+  })
+  next.items.forEach((_, index) => {
+    if (times[index] !== null || index >= before.length || used.has(index)) return
+    used.add(index)
+    times[index] = before[index]
+  })
+  if (times.every((value) => value === null)) return spreadTimes(next.start, next.end, next.items.length)
+  // 새 항목: 앞뒤 항목의 가운데, 맨 뒤면 앞 항목 뒤, 맨 앞이면 뒤 항목 앞
+  const filled: number[] = []
+  times.forEach((value, index) => {
+    if (value !== null) return void filled.push(value)
+    const previous = index > 0 ? filled[index - 1] : null
+    const following = times.slice(index + 1).find((later): later is number => later !== null) ?? null
+    if (previous !== null && following !== null) filled.push((previous + following) / 2)
+    else if (previous !== null) filled.push(Math.min(previous + ITEM_GAP, Math.max(previous, old.end - ITEM_TAIL)))
+    else filled.push(Math.max(old.start, (following ?? old.start + ITEM_GAP) - ITEM_GAP))
+  })
+  filled.sort((a, b) => a - b)
+  const last = Math.max(next.start, next.end - ITEM_TAIL)
+  const oldLength = old.end - old.start
+  const newLength = next.end - next.start
+  let placed = filled
+  if (moved && Math.abs(newLength - oldLength) < 0.05) placed = filled.map((time) => time + (next.start - old.start))
+  else if (moved && filled.some((time) => time < next.start || time > last)) placed = filled.map((time) => next.start + ((time - old.start) * newLength) / Math.max(0.1, oldLength))
+  if (placed !== filled) placed = placed.map(round1)
+  return placed.map((time) => round3(clamp(time, next.start, last)))
+}
+
+/** 소수 몇 자리까지 적힌 숫자인가(셋째 자리까지만 본다) */
+function fractionDigits(value: number): number {
+  const text = String(round3(Math.abs(value)))
+  const dot = text.indexOf('.')
+  return dot < 0 || text.includes('e') ? 0 : Math.min(3, text.length - dot - 1)
+}
+
+/** 그래픽의 칸을 바꾼다. 딸린 값도 함께 맞춘다: 목록 항목이 나타나는 시각, 숫자의 소수 자리 */
 function withFields(graphic: Graphic, fields: GraphicFields): Graphic {
   const next = { ...graphic, ...fields } as Graphic
-  if (next.kind === 'list' && ('items' in fields || 'start' in fields || 'end' in fields)) return { ...next, itemTimes: spreadTimes(next.start, next.end, next.items.length) }
+  if (next.kind === 'list' && graphic.kind === 'list') {
+    const itemTimes = listTimes(graphic, next)
+    return itemTimes === undefined ? next : { ...next, itemTimes }
+  }
+  // 숫자를 바꾸면서 소수 자리를 말하지 않았으면 새 숫자에 맞춘다 — 37.5 가 38 로, 3 이 3.0 으로 보이지 않게
+  if (next.kind === 'stat' && graphic.kind === 'stat' && next.value !== graphic.value && !('decimals' in fields)) return { ...next, decimals: fractionDigits(next.value) }
   return next
 }
 
@@ -180,10 +245,20 @@ export function applyOps(doc: AssistDoc, ops: AssistOp[], newId: () => string): 
     else if (op.op === 'replace') script = script.split(op.find).join(op.replace)
     else {
       const base = createGraphic(op.kind, op.start, Math.max(doc.duration, op.end), newId())
-      graphics = [...graphics, withFields(base, { ...op.fields, start: op.start, end: op.end })]
+      const made = withFields(base, { ...op.fields, start: op.start, end: op.end })
+      // 새로 넣는 목록은 맞출 말이 없다: 항목을 고르게 놓는다
+      graphics = [...graphics, made.kind === 'list' ? { ...made, itemTimes: spreadTimes(made.start, made.end, made.items.length) } : made]
     }
   }
   return { graphics, theme, script }
+}
+
+/**
+ * 고치기를 적용해도 그대로인가(같은 값으로 바꾸기 등). 그러면 편집기는 「바꿨어요」 대신 바뀐 것이 없다고 알린다 —
+ * AI 의 답 문장은 믿을 수 없어서(할 수 없는 일에도 「했어요」라고 답할 때가 있다), 바뀌었는지는 결과를 견주어 정한다.
+ */
+export function sameDoc(a: Pick<AssistDoc, 'graphics' | 'theme' | 'script'>, b: Pick<AssistDoc, 'graphics' | 'theme' | 'script'>): boolean {
+  return a.theme === b.theme && a.script === b.script && (a.graphics === b.graphics || JSON.stringify(a.graphics) === JSON.stringify(b.graphics))
 }
 
 const MAX_GRAPHICS = 60

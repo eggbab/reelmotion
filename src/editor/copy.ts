@@ -131,6 +131,8 @@ export type EditorCopy = {
     limited: string
     failed: string
     partial: string
+    /** 답은 왔지만 바뀐 것이 없을 때 답 아래에 */
+    unchanged: string
     undo: string
     undone: string
     note: string
@@ -319,6 +321,7 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
       limited: 'You can send 20 requests every 10 minutes. Please try again soon.',
       failed: 'I did not get that. Try saying it another way.',
       partial: 'Some changes could not be made.',
+      unchanged: 'Nothing was changed.',
       undo: 'Undo',
       undone: 'Undone.',
       note: 'What you type and your project text are read by the AI on the ReelMotion server and not kept.',
@@ -503,6 +506,7 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
       limited: '10분에 20번까지 보낼 수 있어요. 잠시 뒤 다시 보내 주세요.',
       failed: '알아듣지 못했어요. 다르게 말해 주세요.',
       partial: '일부는 바꾸지 못했어요.',
+      unchanged: '바뀐 것은 없어요.',
       undo: '되돌리기',
       undone: '되돌렸어요.',
       note: '적은 말과 작업의 글은 ReelMotion 서버의 AI 가 읽고 남기지 않아요.',
@@ -687,6 +691,7 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
       limited: '10分に20回まで送れます。少し待ってからもう一度送ってください。',
       failed: 'わかりませんでした。別の言い方で書いてください。',
       partial: '一部は変更できませんでした。',
+      unchanged: '変更はありません。',
       undo: '元に戻す',
       undone: '元に戻しました。',
       note: '書いた言葉とプロジェクトの文字は ReelMotion サーバーの AI が読み、保存しません。',

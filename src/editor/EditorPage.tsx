@@ -56,7 +56,7 @@ import type { AiPicksState } from './AiPicks'
 import { findHighlights } from './aiPicks'
 import { coveredSentences, picksToGraphics, toSentences } from './highlights'
 import { Inspector } from './Inspector'
-import { applyOps } from './assist'
+import { applyOps, sameDoc } from './assist'
 import { ChatPanel } from './ChatPanel'
 import type { ChatDoc, ChatEntry } from './ChatPanel'
 import { ProjectGrid, ProjectsDialog } from './ProjectsDialog'
@@ -1036,6 +1036,8 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const applyChat = (ops: Parameters<typeof applyOps>[1]) => {
     const before = latestDoc.current
     const result = applyOps(before, ops, () => `u${++serial.current}`)
+    // 같은 값으로 바꾸는 고치기는 아무것도 하지 않는다(되돌리기 단계도 쌓지 않는다) — 대화창이 바뀐 것이 없다고 알린다
+    if (sameDoc(before, result)) return null
     const after: ChatDoc = { ...result, duration: before.duration }
     remember()
     setGraphics(after.graphics)
