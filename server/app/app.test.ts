@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { describe, expect, it, vi } from 'vitest'
 import type { SavedProject } from '../../src/editor/projects'
-import { LOGIN_STARTS_PER_VISITOR, createApp, effectivePlan } from './app'
+import { LOGIN_STARTS_PER_VISITOR, MAX_ACCOUNT_BYTES, OPEN_DEADLINE, OPEN_PER_VISITOR, OPEN_PROJECTS_PER_ACCOUNT, PROJECT_DEADLINE, PROJECT_LISTS, PROJECT_READS, PROJECT_WINDOW, PROJECT_WRITES, createApp, effectivePlan } from './app'
 import type { AppConfig } from './app'
 import { openDb } from './db'
 import type { UserRow } from './db'
@@ -19,7 +20,7 @@ const cookieOf = (response: Response, name: string) => {
   return found && found !== `${name}=` ? found : null
 }
 
-function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: boolean } = {}) {
+function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: boolean; freeBytes?: () => number | null; onBusy?: () => void } = {}) {
   const db = openDb(':memory:')
   let now = 1_800_000_000_000
   let current: GoogleClaims = options.claims ?? { sub: 'g-1', email: 'mina@example.com', name: 'Mina' }
@@ -30,7 +31,7 @@ function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: bo
       return current
     },
   }
-  const app = createApp({ db, google: options.google === false ? null : google, config: { ...config, devLogin: options.devLogin ?? false }, now: () => now })
+  const app = createApp({ db, google: options.google === false ? null : google, config: { ...config, devLogin: options.devLogin ?? false }, now: () => now, freeBytes: options.freeBytes ?? null, onBusy: options.onBusy })
   const request = (path: string, init: RequestInit & { cookie?: string } = {}) => {
     const headers = new Headers(init.headers)
     if (init.cookie) headers.set('cookie', init.cookie)
@@ -304,6 +305,127 @@ describe('작업 저장(영상 제외)', () => {
     expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p9', 1)) })).status).toBe(400)
   })
 
+  it('검사해서 저장한다: 긴 이름은 자르고, 틀린 그래픽 칸은 기본값으로, 모르는 칸·모르는 그래픽은 버린다', async () => {
+    const { db, request, login } = setup()
+    const { cookie } = await login()
+    const user = (db.prepare('select id from users').get() as { id: string }).id
+    const sent = {
+      ...project('p1', 10, 'n'.repeat(5000)),
+      owner: 'someone-else',
+      junk: 'x'.repeat(1000),
+      graphics: [
+        { id: 'u1', kind: 'title', start: 0, end: 1, text: { evil: true }, extra: 1 },
+        { id: 'u2', kind: 'nope', start: 0, end: 1 },
+      ],
+    }
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(sent) })).status).toBe(200)
+    const one = ((await (await request('/api/projects/p1', { cookie })).json()) as { project: Record<string, unknown> }).project
+    expect(one.name).toHaveLength(300)
+    expect(one.owner).toBe(user)
+    expect(one.hasMedia).toBe(false)
+    expect(one).not.toHaveProperty('junk')
+    expect(one.graphics).toEqual([{ id: 'u1', kind: 'title', start: 0, end: 1, text: '' }])
+  })
+
+  it('번호(id)가 이상하면 받지 않는다', async () => {
+    const { request, login } = setup()
+    const { cookie } = await login()
+    for (const id of ['a b', 'x'.repeat(65), '프로젝트', 'a.b']) {
+      expect((await request(`/api/projects/${encodeURIComponent(id)}`, { method: 'PUT', cookie, body: JSON.stringify(project(id, 1)) })).status, id).toBe(400)
+    }
+  })
+
+  it('먼 미래의 시각으로 올려도 지금으로 적는다 — 그 뒤에도 다른 기기에서 고칠 수 있다', async () => {
+    const { request, login, advance } = setup()
+    const { cookie } = await login()
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p1', 1e308)) })).status).toBe(200)
+    const one = ((await (await request('/api/projects/p1', { cookie })).json()) as { project: SavedProject }).project
+    expect(one.updatedAt).toBe(1_800_000_000_000)
+    advance(1000)
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p1', 1_800_000_000_500, 'Later')) })).status).toBe(200)
+    const list = (await (await request('/api/projects', { cookie })).json()) as { projects: { name: string; updatedAt: number }[] }
+    expect(list.projects).toMatchObject([{ name: 'Later', updatedAt: 1_800_000_000_500 }])
+  })
+
+  it('목록은 저장할 때 만들어 둔 요약으로 답한다(작업 내용을 읽지 않는다) — 그림은 싣지 않고 그림 주소만', async () => {
+    const { db, request, login } = setup()
+    const { cookie } = await login()
+    const thumbnail = `data:image/jpeg;base64,${Buffer.from('jpeg bytes').toString('base64')}`
+    await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify({ ...project('p1', 10), thumbnail }) })
+    // 그림이 아닌 것(SVG)은 그림 없이 저장한다
+    await request('/api/projects/p2', { method: 'PUT', cookie, body: JSON.stringify({ ...project('p2', 20, 'Second "quoted"'), thumbnail: 'data:image/svg+xml;base64,AAAA' }) })
+    // 내용을 못 읽게 망가뜨려도 목록은 그대로다
+    db.prepare("update projects set data = 'broken'").run()
+    const response = await request('/api/projects', { cookie })
+    expect(response.headers.get('content-type')).toContain('application/json')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const source = project('p1', 10).source
+    expect(await response.json()).toEqual({
+      projects: [
+        { id: 'p2', name: 'Second "quoted"', updatedAt: 20, createdAt: 1, duration: 12, portrait: false, source, thumbnail: null },
+        { id: 'p1', name: 'Talk', updatedAt: 10, createdAt: 1, duration: 12, portrait: false, source, thumbnail: '/api/projects/p1/thumb?v=10' },
+      ],
+    })
+  })
+
+  it('목록의 그림 주소로 그림을 받는다 — 내 것만, 그림 파일로, 브라우저에 남기지 않게', async () => {
+    const first = setup({ claims: { sub: 'g-1', email: 'a@example.com', name: 'A' } })
+    const { cookie } = await first.login()
+    const thumbnail = `data:image/jpeg;base64,${Buffer.from('jpeg bytes').toString('base64')}`
+    await first.request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify({ ...project('p1', 10), thumbnail }) })
+    await first.request('/api/projects/p2', { method: 'PUT', cookie, body: JSON.stringify(project('p2', 20)) })
+    const image = await first.request('/api/projects/p1/thumb?v=10', { cookie })
+    expect(image.status).toBe(200)
+    expect(image.headers.get('content-type')).toBe('image/jpeg')
+    expect(image.headers.get('cache-control')).toBe('no-store')
+    expect(Buffer.from(await image.arrayBuffer()).toString()).toBe('jpeg bytes')
+    // 그림이 없는 작업·없는 작업·로그인 안 함
+    expect((await first.request('/api/projects/p2/thumb', { cookie })).status).toBe(404)
+    expect((await first.request('/api/projects/nope/thumb', { cookie })).status).toBe(404)
+    expect((await first.request('/api/projects/p1/thumb')).status).toBe(401)
+    // 다른 사람은 받지 못한다
+    first.claims({ sub: 'g-2', email: 'b@example.com', name: 'B' })
+    const other = await first.login()
+    expect((await first.request('/api/projects/p1/thumb', { cookie: other.cookie })).status).toBe(404)
+  })
+
+  it('저장 공간이 거의 찼으면 계정 저장을 받지 않는다(507) — 여유가 생기면 다시 받는다', async () => {
+    let free: number | null = 100_000_000
+    const { request, login, advance } = setup({ freeBytes: () => free })
+    const { cookie } = await login()
+    const put = () => request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p1', 10)) })
+    const full = await put()
+    expect(full.status).toBe(507)
+    expect(await full.json()).toEqual({ error: 'server_full' })
+    free = 5_000_000_000
+    advance(10_000)
+    expect((await put()).status).toBe(200)
+    // 남은 공간을 알 수 없으면 받는다
+    free = null
+    advance(10_000)
+    expect((await put()).status).toBe(200)
+  })
+
+  it('한 계정이 10분에 할 수 있는 저장·읽기·목록 수가 정해져 있다 — 넘으면 429, 시간이 지나면 풀린다', async () => {
+    const { request, login, advance } = setup()
+    const { cookie } = await login()
+    const body = JSON.stringify(project('p1', 10))
+    for (let index = 0; index < PROJECT_WRITES; index++) expect((await request('/api/projects/p1', { method: 'PUT', cookie, body })).status).toBe(200)
+    const blocked = await request('/api/projects/p1', { method: 'PUT', cookie, body })
+    expect(blocked.status).toBe(429)
+    expect(await blocked.json()).toEqual({ error: 'rate_limited' })
+    for (let index = 0; index < PROJECT_READS; index++) expect((await request('/api/projects/p1', { cookie })).status).toBe(200)
+    expect((await request('/api/projects/p1', { cookie })).status).toBe(429)
+    for (let index = 0; index < PROJECT_LISTS; index++) expect((await request('/api/projects', { cookie })).status).toBe(200)
+    expect((await request('/api/projects', { cookie })).status).toBe(429)
+    // 지우기는 막지 않는다(자리를 비우는 일)
+    expect((await request('/api/projects/p1', { method: 'DELETE', cookie })).status).toBe(200)
+    advance(PROJECT_WINDOW + 1000)
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body })).status).toBe(200)
+    expect((await request('/api/projects/p1', { cookie })).status).toBe(200)
+    expect((await request('/api/projects', { cookie })).status).toBe(200)
+  })
+
   it('다른 사람의 작업은 보이지 않는다', async () => {
     const first = setup({ claims: { sub: 'g-1', email: 'a@example.com', name: 'A' } })
     const a = await first.login()
@@ -318,6 +440,85 @@ describe('작업 저장(영상 제외)', () => {
     const cookie = cookieOf(await other.request(`/api/auth/google/callback?state=${state}&code=x`, { headers: { cookie: cookieOf(start, LOGIN_COOKIE)! } }), SESSION_COOKIE)!
     expect(((await (await other.request('/api/projects', { headers: { cookie } })).json()) as { projects: unknown[] }).projects).toEqual([])
     expect((await other.request('/api/projects/p1', { headers: { cookie } })).status).toBe(404)
+  })
+})
+
+describe('한꺼번에 열어 둘 수 있는 요청 수(천천히 올리거나 천천히 받아 서버 메모리를 채우지 못하게)', () => {
+  /** 서버 어댑터가 넣어 주는 응답 객체 흉내: close 를 내보내면 그 요청이 끝난 것. destroy 는 서버가 연결을 끊는 것(끊기면 close 가 난다) */
+  const held = () => {
+    const outgoing = Object.assign(new EventEmitter(), { destroyed: 0, destroy: () => void ((outgoing.destroyed += 1), outgoing.emit('close')) })
+    return outgoing
+  }
+
+  it('한 방문자가 열어 둔 요청이 많으면 더 받지 않는다(503) — 끝나면 다시 받는다', async () => {
+    const { app } = setup()
+    const visitor = { 'x-real-ip': '203.0.113.7' }
+    const open = Array.from({ length: OPEN_PER_VISITOR }, held)
+    for (const outgoing of open) expect((await app.request('/api/me', { headers: visitor }, { outgoing })).status).toBe(200)
+    const refused = await app.request('/api/me', { headers: visitor }, { outgoing: held() })
+    expect(refused.status).toBe(503)
+    expect(await refused.json()).toEqual({ error: 'busy' })
+    // 다른 방문자는 그대로 쓴다
+    expect((await app.request('/api/me', { headers: { 'x-real-ip': '203.0.113.8' } }, { outgoing: held() })).status).toBe(200)
+    open[0].emit('close')
+    expect((await app.request('/api/me', { headers: visitor }, { outgoing: held() })).status).toBe(200)
+  })
+
+  it('작업 저장·읽기는 한 계정이 한꺼번에 몇 개까지만 열어 둔다', async () => {
+    const { app, login } = setup()
+    const { cookie } = await login()
+    const headers = { cookie, origin: ORIGIN, 'x-real-ip': '203.0.113.7' }
+    const body = JSON.stringify(project('p1', 10))
+    const open = Array.from({ length: OPEN_PROJECTS_PER_ACCOUNT }, held)
+    for (const outgoing of open) expect((await app.request('/api/projects/p1', { method: 'PUT', headers, body }, { outgoing })).status).toBe(200)
+    expect((await app.request('/api/projects/p1', { method: 'PUT', headers, body }, { outgoing: held() })).status).toBe(503)
+    expect((await app.request('/api/projects/p1', { headers }, { outgoing: held() })).status).toBe(503)
+    // 목록·그림은 작아서 이 묶음에 들지 않는다
+    expect((await app.request('/api/projects', { headers }, { outgoing: held() })).status).toBe(200)
+    open[0].emit('close')
+    expect((await app.request('/api/projects/p1', { headers }, { outgoing: held() })).status).toBe(200)
+  })
+
+  it('끝나지 않는 요청은 정해 둔 시간이 지나면 서버가 끊는다 — 자리를 끝없이 붙들지 못한다', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { app, login } = setup()
+      const { cookie } = await login()
+      const headers = { cookie, origin: ORIGIN, 'x-real-ip': '203.0.113.7' }
+      // 작업 읽기·저장: 2분
+      const project1 = held()
+      expect((await app.request('/api/projects/p1', { method: 'PUT', headers, body: JSON.stringify(project('p1', 10)) }, { outgoing: project1 })).status).toBe(200)
+      vi.advanceTimersByTime(PROJECT_DEADLINE - 1)
+      expect(project1.destroyed).toBe(0)
+      vi.advanceTimersByTime(1)
+      expect(project1.destroyed).toBe(1)
+      // 그 밖의 요청: 훨씬 길게(큰 백업을 느린 선으로 받는 관리자도 끊기지 않게)
+      const plain = held()
+      expect((await app.request('/api/me', { headers }, { outgoing: plain })).status).toBe(200)
+      vi.advanceTimersByTime(OPEN_DEADLINE - 1)
+      expect(plain.destroyed).toBe(0)
+      vi.advanceTimersByTime(1)
+      expect(plain.destroyed).toBe(1)
+      // 제때 끝난 요청은 끊지 않는다(시계를 지운다)
+      const done = held()
+      expect((await app.request('/api/me', { headers }, { outgoing: done })).status).toBe(200)
+      done.emit('close')
+      vi.advanceTimersByTime(OPEN_DEADLINE * 2)
+      expect(done.destroyed).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('자리가 없어 돌려보낸 요청을 센다(장애 확인이 「요청 몰림」으로 알린다)', async () => {
+    let refused = 0
+    const { app } = setup({ onBusy: () => (refused += 1) })
+    const visitor = { 'x-real-ip': '203.0.113.7' }
+    for (let i = 0; i < OPEN_PER_VISITOR; i += 1) await app.request('/api/me', { headers: visitor }, { outgoing: held() })
+    expect(refused).toBe(0)
+    expect((await app.request('/api/me', { headers: visitor }, { outgoing: held() })).status).toBe(503)
+    expect((await app.request('/api/me', { headers: visitor }, { outgoing: held() })).status).toBe(503)
+    expect(refused).toBe(2)
   })
 })
 
@@ -429,12 +630,14 @@ describe('내 정보 내려받기', () => {
 })
 
 describe('계정에 둘 수 있는 자리', () => {
-  it('작업을 모두 합쳐 100MB 까지 — 넘으면 storage_full, 같은 작업을 고쳐 쓰는 것은 옛 판을 빼고 센다', async () => {
+  it('작업을 모두 합쳐 50MB 까지 — 넘으면 storage_full, 같은 작업을 고쳐 쓰는 것은 옛 판을 빼고 센다', async () => {
     const { db, request, login } = setup()
     const { cookie } = await login()
     const user = (db.prepare('select id from users').get() as { id: string }).id
-    // 99.5MB 를 이미 쓰고 있는 계정(큰 작업 하나를 저장소에 바로 넣는다)
-    db.prepare('insert into projects (user_id, id, updated_at, data) values (?, ?, ?, ?)').run(user, 'big', 1, 'x'.repeat(99_500_000))
+    expect(MAX_ACCOUNT_BYTES).toBe(50_000_000)
+    // 49.5MB 를 이미 쓰고 있는 계정(저장소에 바로 넣는다 — 크기는 bytes 칸으로 센다)
+    const fill = db.prepare("insert into projects (user_id, id, updated_at, data, bytes) values (?, 'big', 1, '{}', ?)")
+    fill.run(user, 49_500_000)
     const big = { ...project('p1', 10), script: 'y'.repeat(600_000) }
     const full = await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(big) })
     expect(full.status).toBe(409)
@@ -445,7 +648,23 @@ describe('계정에 둘 수 있는 자리', () => {
     db.prepare("delete from projects where id = 'big'").run()
     expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(big) })).status).toBe(200)
     // 같은 작업을 고쳐 쓸 때는 그 작업의 옛 크기를 빼고 센다
-    db.prepare('insert into projects (user_id, id, updated_at, data) values (?, ?, ?, ?)').run(user, 'big', 1, 'x'.repeat(99_000_000))
+    fill.run(user, 49_000_000)
     expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify({ ...big, updatedAt: 20 }) })).status).toBe(200)
+  })
+
+  it('크기는 글자 수가 아니라 바이트로 센다(한글 한 글자는 3바이트)', async () => {
+    const { db, request, login } = setup()
+    const { cookie } = await login()
+    const user = (db.prepare('select id from users').get() as { id: string }).id
+    const korean = { ...project('p1', 10), script: '가'.repeat(300_000) }
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(korean) })).status).toBe(200)
+    const row = db.prepare("select bytes, data from projects where id = 'p1'").get() as { bytes: number; data: string }
+    expect(row.bytes).toBe(Buffer.byteLength(row.data))
+    expect(row.bytes).toBeGreaterThan(900_000)
+    // 글자 수로 세면 들어가지만(49.3MB + 30만 자) 바이트로는 넘는다(49.3MB + 0.9MB)
+    db.prepare("insert into projects (user_id, id, updated_at, data, bytes) values (?, 'big', 1, '{}', 49_300_000)").run(user)
+    const full = await request('/api/projects/p3', { method: 'PUT', cookie, body: JSON.stringify({ ...korean, id: 'p3' }) })
+    expect(full.status).toBe(409)
+    expect(await full.json()).toEqual({ error: 'storage_full' })
   })
 })

@@ -6,18 +6,23 @@ import type { AssistModel } from './assist'
 import type { SmtpConfig } from './config'
 
 /**
- * 장애 알림: 앱 서버가 5분마다 다른 부분(웹·받아쓰기·말로 고치기 AI·저장 공간·자동 백업)을 확인하고,
+ * 장애 알림: 앱 서버가 5분마다 다른 부분(웹·받아쓰기·말로 고치기 AI·저장 공간·자동 백업)과 요청이 몰려 못 받은 수를 확인하고,
  * 문제가 15분(세 번 잇달아) 넘게 이어지면 운영자에게 메일을 보낸다(받는 곳 기본 vmelabs@outlook.com — config.ts).
  * 풀리면 「다시 정상」, 계속되면 6시간마다 다시. 메일 설정(SMTP)이 없으면 앱 기록에만 남긴다.
  * 메일에는 이용자 정보를 넣지 않는다(부분 이름·상태·시각만). PC 나 인터넷이 통째로 멈추면 이 서버도 알릴 수 없으므로
  * 바깥 감시 서비스가 /api/status 를 보게 한다(docs/operations.md 「장애 알림」).
  */
-export type CheckId = 'web' | 'asr' | 'assist' | 'disk' | 'backup'
+export type CheckId = 'web' | 'asr' | 'assist' | 'disk' | 'backup' | 'load'
 export type CheckResult = { id: CheckId; ok: boolean; detail: string }
 export type Mailer = { send(subject: string, text: string): Promise<void> }
 export type WatchStatus = { checkedAt: number | null; checks: (CheckResult & { since: number })[] }
 
-export const CHECK_LABELS: Record<CheckId, string> = { web: '웹사이트', asr: '받아쓰기 서버', assist: '말로 고치기 AI', disk: '저장 공간', backup: '자동 백업' }
+export const CHECK_LABELS: Record<CheckId, string> = { web: '웹사이트', asr: '받아쓰기 서버', assist: '말로 고치기 AI', disk: '저장 공간', backup: '자동 백업', load: '요청 몰림' }
+/**
+ * 「요청 몰림」: 한 번 확인하는 사이(5분)에 「자리가 없어」 돌려보낸 요청(app.ts 의 OPEN_* — 503 busy)이 이만큼이면 문제로 본다.
+ * 사람이 정말 몰렸거나, 누가 요청을 잔뜩 열어 붙들고 있다는 뜻이다. 접속 기록을 남기지 않아서 이 숫자가 아니면 아무도 모른다.
+ */
+export const LOAD_REFUSALS = 20
 
 const FAILURES_BEFORE_ALERT = 3
 const REMIND_MS = 6 * 60 * 60 * 1000
@@ -115,6 +120,8 @@ export function createChecks(deps: {
   diskMinBytes: number
   now: () => number
   fetchImpl?: typeof fetch
+  /** 지난 확인 뒤로 자리가 없어 돌려보낸 요청 수(부르면 그 뒤로 다시 센다). 없으면 「요청 몰림」을 보지 않는다 */
+  refused?: () => number
 }): () => Promise<CheckResult[]> {
   const fetchImpl = deps.fetchImpl ?? fetch
   const http = async (id: CheckId, url: string, loading = false): Promise<CheckResult> => {
@@ -155,6 +162,10 @@ export function createChecks(deps: {
       const now = deps.now()
       const fresh = latest !== null && latest >= seoulDay(now - 24 * 60 * 60 * 1000)
       results.push({ id: 'backup', ok: fresh, detail: latest ? `last backup ${latest}` : 'no backup yet' })
+    }
+    if (deps.refused) {
+      const count = deps.refused()
+      results.push({ id: 'load', ok: count < LOAD_REFUSALS, detail: count === 0 ? 'no refused requests' : `${count} requests refused (too many open at once)` })
     }
     return results
   }

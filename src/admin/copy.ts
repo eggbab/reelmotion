@@ -19,7 +19,7 @@ export type AdminCopy = {
   ok: string
   problem: string
   since: string
-  checks: Record<'web' | 'asr' | 'assist' | 'disk' | 'backup', string>
+  checks: Record<'web' | 'asr' | 'assist' | 'disk' | 'backup' | 'load', string>
   numbers: string
   users: string
   newThisMonth: string
@@ -144,7 +144,7 @@ export const ADMIN_COPY: Record<Lang, AdminCopy> = {
     ok: '정상',
     problem: '문제',
     since: '{time}부터',
-    checks: { web: '웹사이트', asr: '받아쓰기 서버', assist: '말로 고치기 AI', disk: '저장 공간', backup: '자동 백업' },
+    checks: { web: '웹사이트', asr: '받아쓰기 서버', assist: '말로 고치기 AI', disk: '저장 공간', backup: '자동 백업', load: '요청 몰림' },
     numbers: '숫자',
     users: '가입자',
     newThisMonth: '이번 달 새로 {n}명',
@@ -293,7 +293,7 @@ export const ADMIN_COPY: Record<Lang, AdminCopy> = {
     ok: 'OK',
     problem: 'Problem',
     since: 'since {time}',
-    checks: { web: 'Website', asr: 'Speech server', assist: 'Chat editing AI', disk: 'Disk space', backup: 'Automatic backups' },
+    checks: { web: 'Website', asr: 'Speech server', assist: 'Chat editing AI', disk: 'Disk space', backup: 'Automatic backups', load: 'Request load' },
     numbers: 'Numbers',
     users: 'Members',
     newThisMonth: '{n} new this month',
@@ -442,7 +442,7 @@ export const ADMIN_COPY: Record<Lang, AdminCopy> = {
     ok: '正常',
     problem: '問題あり',
     since: '{time}から',
-    checks: { web: 'ウェブサイト', asr: '文字起こしサーバー', assist: '話して直す AI', disk: 'ディスク容量', backup: '自動バックアップ' },
+    checks: { web: 'ウェブサイト', asr: '文字起こしサーバー', assist: '話して直す AI', disk: 'ディスク容量', backup: '自動バックアップ', load: 'リクエストの集中' },
     numbers: '数字',
     users: '会員',
     newThisMonth: '今月の新規 {n}人',

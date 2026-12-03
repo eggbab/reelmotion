@@ -22,11 +22,15 @@ function ProjectCard({ item, copy, lang, now, current, onOpen, onDelete }: CardP
   const [confirming, setConfirming] = useState(false)
   const p = copy.projects
   const needsVideo = item.source.kind === 'file' && !item.hasMedia
-  const thumb = item.thumbnail ?? (item.source.kind === 'sample' ? posterUrl(item.source.clip, true) : null)
+  // 그림: 이 브라우저의 작업은 저장해 둔 그림(data URL), 계정에만 있는 작업은 서버의 그림 주소(보이는 카드만 받는다 — loading="lazy").
+  // 못 받으면(연결 끊김 등) 그림 없는 카드로 보인다.
+  const [broken, setBroken] = useState<string | null>(null)
+  const wanted = item.thumbnail ?? (item.source.kind === 'sample' ? posterUrl(item.source.clip, true) : null)
+  const thumb = wanted !== null && wanted !== broken ? wanted : null
   return (
     <li className={`project ${current ? 'is-current' : ''}`}>
       <button type="button" className="project__open" onClick={() => onOpen(item.id)}>
-        <span className={`project__thumb ${item.portrait ? 'is-tall' : ''}`}>{thumb ? <img src={thumb} alt="" /> : <Film size={22} aria-hidden="true" />}</span>
+        <span className={`project__thumb ${item.portrait ? 'is-tall' : ''}`}>{thumb ? <img src={thumb} alt="" loading="lazy" decoding="async" onError={() => setBroken(thumb)} /> : <Film size={22} aria-hidden="true" />}</span>
         <span className="project__name">{item.name || copy.untitled}</span>
         <span className="project__meta">
           {formatAgo(item.updatedAt, now, lang)} · {formatClock(item.duration)}

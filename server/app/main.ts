@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { createApp } from './app'
@@ -48,10 +48,14 @@ if (process.argv[2] === 'admin') {
   db.close()
   process.exit(0)
 }
-// 지난 로그인 기록과 3년 지난 문의를 지운다(한 시간마다)
+// 지난 로그인 기록과 3년 지난 문의를 지운다(한 시간마다). 디스크가 차서 쓰지 못해도 서버는 계속 돈다(다음에 다시 해 본다).
 const tidy = () => {
-  sweep(db, Date.now())
-  pruneContacts(db, Date.now())
+  try {
+    sweep(db, Date.now())
+    pruneContacts(db, Date.now())
+  } catch (error) {
+    console.error('tidy failed:', error instanceof Error ? error.message : error)
+  }
 }
 tidy()
 setInterval(tidy, 60 * 60 * 1000).unref()
@@ -70,8 +74,15 @@ setInterval(backup, 60 * 60 * 1000).unref()
 
 const assist = config.assistUrl ? createLlamaModel(config.assistUrl) : null
 // 장애 확인: 5분마다(WATCH_SECONDS). 세 번 잇달아(15분) 문제면 메일, 풀리면 다시 메일.
+// 「요청 몰림」: 자리가 없어 돌려보낸 요청 수(app.ts 가 올리고, 확인할 때마다 읽고 0 으로 되돌린다)
+let refused = 0
+const takeRefused = () => {
+  const count = refused
+  refused = 0
+  return count
+}
 const watch = createWatchdog({
-  run: createChecks({ webUrl: config.webUrl, asrUrl: config.asrUrl, assist, dataDir: config.dataDir, backupDays: config.backupDays, diskMinBytes: config.diskMinBytes, now: Date.now }),
+  run: createChecks({ webUrl: config.webUrl, asrUrl: config.asrUrl, assist, dataDir: config.dataDir, backupDays: config.backupDays, diskMinBytes: config.diskMinBytes, now: Date.now, refused: takeRefused }),
   mailer,
   now: Date.now,
   log: (line) => console.log(line),
@@ -91,6 +102,18 @@ const app = createApp({
   watch,
   // 문의 알림(번호·종류만)도 장애 알림과 같은 곳으로
   mailer,
+  // 디스크가 거의 차면 계정 저장을 받지 않는다(app.ts 의 MIN_FREE_BYTES)
+  freeBytes: () => {
+    try {
+      const stats = statfsSync(config.dataDir)
+      return stats.bavail * stats.bsize
+    } catch {
+      return null
+    }
+  },
+  onBusy: () => {
+    refused += 1
+  },
   admin: {
     emails: config.adminEmails,
     backupDir: config.backupDays > 0 ? join(config.dataDir, 'backups') : null,
@@ -101,7 +124,9 @@ const app = createApp({
     },
   },
 })
-serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ port }) => {
+// 요청을 받는 데 쓰는 시간: 머리글 30초, 본문까지 2분(받는 본문은 1MB 까지 — 느린 휴대폰 선으로도 그 안에 온다).
+// 본문을 일부러 조금씩 보내며 자리를 붙드는 연결은 여기서 끊긴다(Node 기본은 5분).
+serve({ fetch: app.fetch, hostname: config.host, port: config.port, serverOptions: { headersTimeout: 30_000, requestTimeout: 120_000 } }, ({ port }) => {
   console.log(`reelmotion app on :${port} · google login ${config.google ? 'on' : 'off'} · assist ${config.assistUrl ? 'on' : 'off'} · plans ${config.enforcePlans ? 'enforced' : 'beta (free)'} · billing not connected · backups ${config.backupDays > 0 ? `${config.backupDays} days` : 'off'} · alerts → ${config.alertEmail ?? '(nobody)'} (${mailer ? 'mail' : 'log only'}) · admin ${config.adminEmails.join(', ') || '(nobody)'} · connector ${config.connector === false ? 'OFF' : 'on'}${config.devLogin ? ' · DEV LOGIN ON (시험용 — 운영에서 끌 것)' : ''}`)
 })
 

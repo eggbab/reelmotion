@@ -64,6 +64,9 @@ services:
       SIGNUP_PER_DAY: ${SIGNUP_PER_DAY:-}
     volumes:
       - app-data:/data
+    # 평소 40~60MB 를 쓴다. 누가 일부러 큰 요청을 쌓아도 다른 서비스(받아쓰기·AI)의 메모리까지 먹지 못하게 묶는다 —
+    # 넘으면 이 컨테이너만 다시 뜬다(로그인·작업은 저장소에 있어 그대로다). 한꺼번에 열어 둘 수 있는 요청 수는 app.ts 의 OPEN_* 가 묶는다.
+    mem_limit: 512m
     restart: unless-stopped
     logging: *logging
 

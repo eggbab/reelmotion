@@ -9,7 +9,7 @@ import type { Db } from './db'
  *   IP 는 서버 메모리에만 24시간까지 두고 저장하지 않는다(개인정보처리방침 「보유 기간」 — 바꾸면 방침도).
  * - 모두 합쳐 24시간에 SIGNUP_PER_DAY 개까지(계정 저장소에서 센다). 넘으면 새 가입을 닫고 운영자에게 한 번 알린다.
  *   사람이 정말 몰린 것이면 deploy/.env 의 SIGNUP_PER_DAY 를 올린다(docs/operations.md 「가입 남용 막기」).
- * 계정 하나가 쓰는 자리(작업 500개·합쳐 100MB — app.ts)와 함께, 계정을 많이 만들어 저장 공간을 채우는 것도 묶어 둔다.
+ * 계정 하나가 쓰는 자리(작업 500개·합쳐 50MB — app.ts)와 함께, 계정을 많이 만들어 저장 공간을 채우는 것도 묶어 둔다.
  */
 export const SIGNUP_PER_VISITOR = 10
 export const SIGNUP_PER_DAY = 1000

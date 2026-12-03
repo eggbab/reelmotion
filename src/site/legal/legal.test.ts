@@ -71,10 +71,10 @@ describe('약관·정책 글', () => {
     }
   })
 
-  it('계정에 두는 자리(작업 500개·합쳐 100MB)는 서버와 약관이 같다', () => {
+  it('계정에 두는 자리(작업 500개·합쳐 50MB)는 서버와 약관이 같다', () => {
     expect(MAX_PROJECTS).toBe(500)
-    expect(MAX_ACCOUNT_BYTES).toBe(100_000_000)
-    const sizes: Record<string, string> = { ko: '100MB', en: '100 MB', ja: '100MB' }
+    expect(MAX_ACCOUNT_BYTES).toBe(50_000_000)
+    const sizes: Record<string, string> = { ko: '50MB', en: '50 MB', ja: '50MB' }
     for (const { id } of LANGS) {
       const terms = LEGAL_DOCS.terms[id].sections.flatMap((section) => section.blocks.flatMap(allText)).join(' ')
       expect(terms, id).toContain('500')

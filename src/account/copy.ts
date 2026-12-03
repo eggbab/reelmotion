@@ -46,8 +46,10 @@ export type AccountCopy = {
   synced: string
   syncFailed: string
   syncStale: string
-  /** 계정에 둘 자리가 찼다(작업 500개·합쳐 100MB) */
+  /** 계정에 둘 자리가 찼다(작업 500개·합쳐 50MB) */
   syncFull: string
+  /** 이 작업 하나가 계정에 두기에는 너무 크다(1MB) */
+  syncLarge: string
   /** 요금제·사용량·결제 */
   usage: string
   usageBeta: string
@@ -106,6 +108,7 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     syncFailed: 'Saved in this browser · not in your account yet',
     syncStale: 'A newer version from another device is in your account — reopen it from My projects',
     syncFull: 'Saved in this browser · your account is full — delete projects you no longer need in My projects',
+    syncLarge: 'Saved in this browser · this project is too large to keep in your account',
     usage: 'Exports this month: {used} of {limit}',
     usageBeta: 'Exports this month: {used} · no limits during the beta',
     current: 'Your plan',
@@ -161,6 +164,7 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     syncFailed: '이 브라우저에 저장됨 · 계정에는 아직',
     syncStale: '다른 기기에서 더 나중에 고친 판이 계정에 있어요 — 「내 작업」에서 다시 여세요',
     syncFull: '이 브라우저에 저장됨 · 계정에는 자리가 찼어요 — 「내 작업」에서 안 쓰는 작업을 지워 주세요',
+    syncLarge: '이 브라우저에 저장됨 · 이 작업은 너무 커서 계정에는 둘 수 없어요',
     usage: '이번 달 내보내기 {used}/{limit}번',
     usageBeta: '이번 달 내보내기 {used}번 · 베타 동안은 한도 없음',
     current: '지금 요금제',
@@ -216,6 +220,7 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     syncFailed: 'このブラウザに保存済み・アカウントにはまだ',
     syncStale: 'ほかの端末でより新しく直した版がアカウントにあります — 「マイプロジェクト」から開き直してください',
     syncFull: 'このブラウザに保存済み · アカウントの空きがありません — 「マイプロジェクト」で使わないプロジェクトを削除してください',
+    syncLarge: 'このブラウザに保存済み・このプロジェクトは大きすぎてアカウントには保存できません',
     usage: '今月の書き出し {used}/{limit}回',
     usageBeta: '今月の書き出し {used}回・ベータ期間中は上限なし',
     current: '現在のプラン',

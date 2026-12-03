@@ -52,8 +52,10 @@ const MEMBER = `member-${Date.now()}@example.com`
   await adminLink.click()
   await admin.waitForSelector('.admin-checks li')
   const main = await admin.locator('main').innerText()
-  ok('3 status shows five checks', (await admin.locator('.admin-checks li').count()) === 5, String(await admin.locator('.admin-checks li').count()))
-  ok('3 all checks ok', (await admin.locator('.admin-pill.is-ok').count()) === 5)
+  // 확인 항목 여섯: 웹·받아쓰기·AI·저장 공간·백업·요청 몰림
+  ok('3 status shows six checks', (await admin.locator('.admin-checks li').count()) === 6, String(await admin.locator('.admin-checks li').count()))
+  ok('3 all checks ok', (await admin.locator('.admin-pill.is-ok').count()) === 6)
+  ok('3 the load check has its name', main.includes('요청 몰림'))
   ok('3 numbers', /가입자\s*\n?\s*\d+/.test(main) && main.includes('이번 달 내보내기'))
   // 가입 남용 막기: 지난 24시간 가입 수와 하루 한도(한도는 시험 설정에서 늘려 두었다 — e2e/compose.test.yml)
   const signups = await admin.locator('[data-testid=signups-24h]').innerText()

@@ -12,7 +12,7 @@ import type { GoogleConfig } from './google'
  * | SITE_ORIGIN | (없음) | https://도메인. 구글 로그인 돌아오는 주소와 다른 사이트 요청 막기에 쓴다 |
  * | GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET | (없음) | 둘 다 있고 SITE_ORIGIN 이 있으면 구글 로그인을 켠다 |
  * | COOKIE_SECURE | SITE_ORIGIN 이 https 면 1 | 로그인 쿠키에 Secure |
- * | AUTH_DEV | 0 | 1 이면 개발·시험용 가짜 로그인(운영에서 켜지 않는다) |
+ * | AUTH_DEV | 0 | 1 이면 개발·시험용 가짜 로그인(메일만 적으면 그 사람으로 로그인된다). 운영에서 켜지 않는다 — https 주소나 구글 비밀값과 함께 켜면 서버가 뜨지 않는다 |
  * | ENFORCE_PLANS | 0 | 1 이면 요금제 한도(길이·횟수·워터마크)를 지킨다. 결제를 붙이는 날 켠다 |
  * | ASSIST_URL | (없음) | 말로 고치기 AI(llama.cpp 서버) 주소, 예: http://assist:8080. 없으면 대화창이 「지금은 쓸 수 없어요」 |
  * | BACKUP_DAYS | 7 | 자동 백업(DATA_DIR/backups, 하루 하나)을 며칠 남길지. 0 이면 끔. 개인정보처리방침에 「백업은 30일이 지나면 지운다」고 적어 30을 넘지 못한다 |
@@ -53,6 +53,12 @@ export function readConfig(env: Record<string, string | undefined>): ServerConfi
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim()
   const google = clientId && clientSecret && siteOrigin ? { clientId, clientSecret, redirectUri: `${siteOrigin}/api/auth/google/callback` } : null
   const flag = (value: string | undefined, fallback: boolean) => (value === undefined || value === '' ? fallback : value === '1' || value.toLowerCase() === 'true')
+  // 가짜 로그인은 메일만 적으면 누구로든 로그인된다. 운영 설정(https 주소·구글 비밀값)과 함께 켜져 있으면 실수이므로 서버를 띄우지 않는다
+  // (화면 시험용 설정 e2e/compose.test.yml 을 운영에 겹쳐 띄운 경우 — 2026-12-03 보안 점검).
+  const devLogin = flag(env.AUTH_DEV, false)
+  if (devLogin && (siteOrigin?.startsWith('https://') || clientSecret)) {
+    throw new Error('AUTH_DEV(시험용 가짜 로그인)는 운영 설정과 함께 켤 수 없습니다: https 주소(SITE_ORIGIN)나 구글 비밀값(GOOGLE_CLIENT_SECRET)이 있습니다. AUTH_DEV 를 지우세요 — e2e/compose.test.yml 은 시험에서만 씁니다.')
+  }
   const backupDays = env.BACKUP_DAYS === undefined || env.BACKUP_DAYS.trim() === '' ? 7 : Number(env.BACKUP_DAYS)
   if (!Number.isInteger(backupDays) || backupDays < 0 || backupDays > MAX_BACKUP_DAYS) throw new Error(`BACKUP_DAYS 는 0~${MAX_BACKUP_DAYS} 사이의 정수여야 합니다: ${env.BACKUP_DAYS}`)
   const text = (value: string | undefined) => value?.trim() || null
@@ -82,7 +88,7 @@ export function readConfig(env: Record<string, string | undefined>): ServerConfi
     siteOrigin,
     google,
     secureCookies: flag(env.COOKIE_SECURE, siteOrigin?.startsWith('https://') ?? false),
-    devLogin: flag(env.AUTH_DEV, false),
+    devLogin,
     assistUrl: env.ASSIST_URL?.trim() || null,
     enforcePlans: flag(env.ENFORCE_PLANS, false),
     connector: flag(env.CONNECTOR, true),

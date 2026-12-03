@@ -5,9 +5,9 @@ import { Readable } from 'node:stream'
 import { Hono } from 'hono'
 import type { Context, MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { matchedRoutes } from 'hono/route'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { MAX_INSTRUCTION, parseAssistState } from '../../src/editor/assist'
-import { parseProject } from '../../src/editor/projects'
 import type { Lang } from '../../src/langs'
 import { checkExport, monthKey } from '../../src/site/entitlements'
 import { PLANS } from '../../src/site/plans'
@@ -22,6 +22,8 @@ import { accountExport, exportFileName } from './export-data'
 import { HIGHLIGHT_SCHEMA } from '../../src/editor/highlights'
 import { highlightMessages, parseHighlightRequest, parseHighlights } from './highlights'
 import { CONTACT_MAILS_PER_DAY, CONTACT_PER_DAY, CONTACT_PER_VISITOR, CONTACT_PER_VISITOR_DAY, CONTACT_WINDOW, MAX_CONTACT_BYTES, contactAlert, createInbox, parseContact } from './inbox'
+import { createGate } from './gate'
+import { cardOf, checkProject, listJson, thumbFile } from './projects'
 import { ERRORS_PER_MINUTE, MAX_ERROR_BODY, PULSE_PER_MINUTE, agentOf, cleanError, createPulse } from './pulse'
 import { isClientEvent } from '../../src/pulseEvents'
 import type { DraftStore } from './connect'
@@ -56,7 +58,12 @@ export type AppConfig = {
   signupPerDay?: number
 }
 
-type Env = { Variables: { user: UserRow | null; token: string | null } }
+/**
+ * 요청이 끝났는지(응답을 다 보냈거나 연결이 끊겼는지) 아는 데 쓰는 것: 서버 어댑터(@hono/node-server)가 넣어 주는 응답 객체.
+ * 시험처럼 어댑터 없이 부르면 없다 — 그때는 동시에 열린 요청 수를 세지 않는다.
+ */
+type Outgoing = { once(event: 'close', listener: () => void): unknown; destroy(): unknown }
+type Env = { Variables: { user: UserRow | null; token: string | null }; Bindings: { outgoing?: Outgoing } }
 
 export type AppDeps = {
   db: Db
@@ -73,6 +80,10 @@ export type AppDeps = {
   drafts?: DraftStore
   /** 문의 알림 메일(장애 알림과 같은 받는 곳 — main.ts). 없으면 관리자 화면에만 */
   mailer?: Mailer | null
+  /** 저장소가 있는 디스크의 남은 공간(바이트). 모르면 null. 거의 찼으면 계정 저장을 받지 않는다(MIN_FREE_BYTES). */
+  freeBytes?: (() => number | null) | null
+  /** 자리가 없어(한꺼번에 열린 요청이 너무 많아) 돌려보낼 때마다 부른다 — 장애 확인의 「요청 몰림」(watch.ts)이 센다 */
+  onBusy?: () => void
 }
 
 /** 관리자: ADMIN_EMAILS 의 메일로 로그인한 사람(구글은 확인된 메일만 받는다 — google.ts). */
@@ -89,9 +100,50 @@ export const ASSIST_WINDOW = 10 * 60 * 1000
 export const ASSIST_WAITING = 3
 
 export const MAX_PROJECT_BYTES = 1_000_000
+/**
+ * 요청 본문 크기(바이트). 주소에 한도를 따로 적지 않으면(`limit(…)`) 이만큼만 받는다 — 새 주소를 더하면서 한도를 잊어도 작게 막힌다.
+ * 글자 몇 개(요금제 이름·메일·공지 글)만 받는 주소에는 넉넉하다.
+ */
+export const SMALL_BODY = 16 * 1024
+/** 결제사 알림(webhook)의 본문. 결제사를 붙일 때 그 회사의 알림 크기를 보고 맞춘다. */
+const WEBHOOK_BODY = 64 * 1024
 export const MAX_PROJECTS = 500
-/** 계정 하나가 서버에 두는 작업을 모두 합친 크기. 보통 작업은 수십 KB 라 넉넉하다 — 계정 몇 개로 저장 공간을 채우지 못하게 묶는다. */
-export const MAX_ACCOUNT_BYTES = 100_000_000
+/**
+ * 계정 하나가 서버에 두는 작업을 모두 합친 크기(바이트 — 한글·일본어는 한 글자가 3바이트다).
+ * 보통 작업은 수십 KB, 30분 영상도 600KB 쯤이라 넉넉하다 — 계정 몇 개로 저장 공간을 채우지 못하게 묶는다(백업 7개가 이 크기를 다시 복사한다).
+ * 약관 「이용 한도」에 같은 숫자가 있다(legal.test.ts).
+ */
+export const MAX_ACCOUNT_BYTES = 50_000_000
+/**
+ * 한 계정이 10분에 할 수 있는 작업 저장·하나 읽기·목록 읽기 수. 편집기는 고칠 때마다(0.8초 쉬면) 저장하고, 로그인하면 이 브라우저의 작업을
+ * 한꺼번에 올린다(500개까지) — 그 둘을 합쳐도 닿지 않는 수다. 로그인한 한 사람이 큰 작업을 쉬지 않고 올려 서버를 붙잡지 못하게 한다.
+ */
+export const PROJECT_WINDOW = 10 * 60 * 1000
+export const PROJECT_WRITES = 1500
+export const PROJECT_READS = 600
+export const PROJECT_LISTS = 120
+/** 내 정보 내려받기: 한 계정이 한 시간에 이만큼까지(계정의 작업을 모두 읽어 보낸다) */
+export const EXPORTS_PER_HOUR = 10
+/** 한 계정이 10분에 받을 수 있는 목록 그림 수(「내 작업」에서 보이는 카드의 그림만 받는다) */
+export const PROJECT_THUMBS = 3000
+/**
+ * 한꺼번에 열어 둘 수 있는 요청 수(gate.ts): 한 방문자·모두 합쳐. 보통 요청은 금방 끝나므로 평소에는 닿지 않는다 —
+ * 본문을 천천히 올리거나 응답을 천천히 받아 서버 메모리를 채우는 것을 막는다.
+ */
+export const OPEN_PER_VISITOR = 64
+export const OPEN_TOTAL = 400
+/** 작업 저장·읽기(하나에 1MB 까지)는 더 좁게: 한 계정·모두 합쳐 */
+export const OPEN_PROJECTS_PER_ACCOUNT = 6
+export const OPEN_PROJECTS_TOTAL = 100
+/**
+ * 열린 요청을 붙들어 둘 수 있는 가장 긴 시간. 넘으면 서버가 그 연결을 끊고 자리를 돌려받는다 —
+ * 응답을 받지 않고 붙들기만 하는 쪽이 자리를 끝없이 차지하지 못하게.
+ * 작업 읽기·저장(1MB 까지)은 느린 휴대폰 선으로도 2분이면 끝난다. 그 밖의 요청은 길게 둔다(큰 백업 파일을 느린 선으로 내려받는 관리자).
+ */
+export const PROJECT_DEADLINE = 2 * 60_000
+export const OPEN_DEADLINE = 60 * 60_000
+/** 저장소가 있는 디스크에 이만큼도 안 남으면 계정 저장을 받지 않는다(507). 운영자 알림은 그보다 먼저(DISK_MIN_GB, 기본 2GB) 온다. */
+export const MIN_FREE_BYTES = 300_000_000
 /** 구글 로그인 시작: 한 곳(방문자 주소)에서 10분에 이만큼까지. 시작할 때마다 저장소에 한 줄을 쓰기 때문에 묶어 둔다. */
 export const LOGIN_STARTS_PER_VISITOR = 30
 
@@ -169,7 +221,7 @@ function upsertUser(db: Db, claims: Claims, existing: UserRow | undefined, now: 
   return db.prepare('select * from users where id = ?').get(id) as UserRow
 }
 
-export function createApp({ db, google, config, now = Date.now, assist = null, billing = null, watch = null, admin = null, drafts = openDraftStore(':memory:'), mailer = null }: AppDeps) {
+export function createApp({ db, google, config, now = Date.now, assist = null, billing = null, watch = null, admin = null, drafts = openDraftStore(':memory:'), mailer = null, freeBytes = null, onBusy }: AppDeps) {
   const app = new Hono<Env>().basePath('/api')
   const assistLimiter = createRateLimiter(ASSIST_LIMIT, ASSIST_WINDOW, now)
   let assistWaiting = 0
@@ -188,7 +240,28 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     deleteCookie(c, SESSION, { path: '/', secure: config.secureCookies })
   }
 
+  // 한꺼번에 열려 있는 요청 수(gate.ts). 요청이 끝나면(응답을 다 보냈거나 연결이 끊기면) 자리를 돌려준다.
+  const openRequests = createGate(OPEN_PER_VISITOR, OPEN_TOTAL)
+  const openProjects = createGate(OPEN_PROJECTS_PER_ACCOUNT, OPEN_PROJECTS_TOTAL)
+  const enterGate = (c: Context<Env>, gate: ReturnType<typeof createGate>, key: string | null, deadline: number): boolean => {
+    const outgoing = c.env?.outgoing
+    if (!outgoing) return true
+    const leave = gate.enter(key)
+    if (!leave) {
+      onBusy?.()
+      return false
+    }
+    // 너무 오래 열려 있으면 끊는다(끊기면 close 가 나서 자리가 돌아온다)
+    const timer = setTimeout(() => outgoing.destroy(), deadline)
+    outgoing.once('close', () => {
+      clearTimeout(timer)
+      leave()
+    })
+    return true
+  }
+
   app.use('*', async (c, next) => {
+    if (!enterGate(c, openRequests, visitorOf(c), OPEN_DEADLINE)) return c.json({ error: 'busy' }, 503)
     // 결제사 알림(webhook)은 다른 곳에서 오므로 Origin 대신 결제사 서명으로 확인한다(billing.ts).
     // 커넥터(/api/mcp)는 Claude·ChatGPT 의 서버가 부르고 쿠키·계정을 보지 않으므로 확인하지 않는다(connect.ts).
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.path !== '/api/billing/webhook' && c.req.path !== '/api/mcp') {
@@ -202,6 +275,21 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     await next()
     c.header('Cache-Control', 'no-store')
   })
+
+  // 요청 본문 크기 한도. 주소마다 `limit(바이트)` 로 적고, 적지 않은 주소는 SMALL_BODY 까지만 받는다.
+  // 길이를 밝힌 요청(브라우저가 보내는 것)은 머리글만 보고 돌려보내고, 밝히지 않은 요청은 한도까지만 읽는다 —
+  // 그래서 기본 한도를 작게 둔다(크게 두면 한도를 적지 않은 주소마다 그만큼을 메모리에 받아 놓게 된다).
+  const tooLarge = (c: Context) => c.json({ error: 'too_large' }, 413)
+  const ownLimit = new WeakSet<object>()
+  const marked = (handler: MiddlewareHandler<Env>) => {
+    ownLimit.add(handler)
+    return handler
+  }
+  const limit = (maxSize: number) => marked(bodyLimit({ maxSize, onError: tooLarge }))
+  /** 본문을 스스로 재며 읽는 주소(커넥터 — connect.ts 의 readCapped)에 붙인다: 기본 한도를 건너뛴다. */
+  const readsCapped = marked((_, next) => next())
+  const smallBody = bodyLimit({ maxSize: SMALL_BODY, onError: tooLarge })
+  app.use('*', (c, next) => (matchedRoutes(c).some((route) => ownLimit.has(route.handler)) ? next() : smallBody(c, next)))
 
   // 가입 남용 막기(signup.ts): 새 계정을 만들 때만 센다. 닫히면 운영자에게 알린다(숫자만).
   const signups = createSignupGate({
@@ -285,7 +373,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     return c.json(await billing.startCheckout({ user: userOf(c), plan: plan.id as Exclude<PlanId, 'free'>, returnUrl }))
   })
 
-  app.post('/billing/webhook', async (c) => {
+  app.post('/billing/webhook', limit(WEBHOOK_BODY), async (c) => {
     if (!billing) return c.json({ error: 'not_found' }, 404)
     return billing.handleWebhook(c.req.raw, (userId, plan, until) => {
       db.prepare('update users set plan = ?, plan_until = ? where id = ?').run(plan, until, userId)
@@ -369,8 +457,10 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   })
 
   /** 내 정보 내려받기(export-data.ts): 한 파일(JSON)로, 작업은 하나씩 흘려 보낸다 */
+  const exportLimiter = createRateLimiter(EXPORTS_PER_HOUR, 60 * 60 * 1000, now)
   app.get('/me/export', requireUser, (c) => {
     if (!ownNavigation(c)) return c.json({ error: 'cross_site' }, 403)
+    if (!exportLimiter.hit(userOf(c).id)) return c.json({ error: 'rate_limited' }, 429)
     const chunks = accountExport(db, userOf(c), now())
     const encoder = new TextEncoder()
     const stream = new ReadableStream<Uint8Array>({
@@ -392,41 +482,75 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   })
 
   // ── 작업(영상 제외). 마지막에 고친 것이 이긴다. ──
+  // 올린 작업은 검사해서(projects.ts) 저장하고, 그때 목록 한 줄(card)·작은 그림(thumb)·크기(bytes)를 함께 적어 둔다.
+  // 목록과 하나 읽기는 적어 둔 글을 그대로 보낸다 — 작업 내용을 풀어 읽지 않는다(큰 작업을 많이 둔 계정이 서버를 붙잡지 못하게).
+  // 목록에는 그림 대신 그림 주소가 들어 있고, 화면에 보이는 카드의 그림만 브라우저가 따로 받는다(/projects/:id/thumb).
+  const projectWrites = createRateLimiter(PROJECT_WRITES, PROJECT_WINDOW, now)
+  const projectReads = createRateLimiter(PROJECT_READS, PROJECT_WINDOW, now)
+  const projectLists = createRateLimiter(PROJECT_LISTS, PROJECT_WINDOW, now)
+  const projectThumbs = createRateLimiter(PROJECT_THUMBS, PROJECT_WINDOW, now)
+  const rawJson = (c: Context, text: string, status: 200 | 409 = 200) => c.body(text, status, { 'content-type': 'application/json' })
+  /** 큰 본문이 오가는 길(저장·하나 읽기): 한 계정이 한꺼번에 여러 개를 열어 두지 못하게 */
+  const oneAtATime: MiddlewareHandler<Env> = async (c, next) => {
+    if (!enterGate(c, openProjects, userOf(c).id, PROJECT_DEADLINE)) return c.json({ error: 'busy' }, 503)
+    await next()
+  }
+  // 남은 디스크 공간은 5초에 한 번만 묻는다
+  let disk = { at: -Infinity, low: false }
+  const diskLow = () => {
+    if (!freeBytes) return false
+    const time = now()
+    if (time - disk.at >= 5000) {
+      const free = freeBytes()
+      disk = { at: time, low: free !== null && free < MIN_FREE_BYTES }
+    }
+    return disk.low
+  }
+
   app.get('/projects', requireUser, (c) => {
-    const rows = db.prepare('select data from projects where user_id = ? order by updated_at desc').all(userOf(c).id) as { data: string }[]
-    const projects = rows.flatMap((row) => {
-      const project = parseProject(JSON.parse(row.data))
-      if (!project) return []
-      const { id, name, updatedAt, createdAt, duration, portrait, thumbnail, source } = project
-      return [{ id, name, updatedAt, createdAt, duration, portrait, thumbnail, source }]
-    })
-    return c.json({ projects })
-  })
-
-  app.get('/projects/:id', requireUser, (c) => {
-    const row = db.prepare('select data from projects where user_id = ? and id = ?').get(userOf(c).id, c.req.param('id')) as { data: string } | undefined
-    return row ? c.json({ project: JSON.parse(row.data) }) : c.json({ error: 'not_found' }, 404)
-  })
-
-  app.put('/projects/:id', requireUser, bodyLimit({ maxSize: MAX_PROJECT_BYTES, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
     const user = userOf(c)
-    const project = parseProject(await c.req.json().catch(() => null))
+    if (!projectLists.hit(user.id)) return c.json({ error: 'rate_limited' }, 429)
+    const rows = db.prepare("select card from projects where user_id = ? and card != '' order by updated_at desc").all(user.id) as { card: string }[]
+    return rawJson(c, listJson(rows.map((row) => row.card)))
+  })
+
+  /** 목록 카드의 작은 그림. 주소 끝의 ?v= 는 읽지 않는다(작업을 고치면 주소가 달라지게 목록이 붙인다). 브라우저에 남기지 않는다(no-store). */
+  app.get('/projects/:id/thumb', requireUser, (c) => {
+    const user = userOf(c)
+    if (!projectThumbs.hit(user.id)) return c.json({ error: 'rate_limited' }, 429)
+    const row = db.prepare('select thumb from projects where user_id = ? and id = ?').get(user.id, c.req.param('id')) as { thumb: string | null } | undefined
+    const file = row?.thumb ? thumbFile(row.thumb) : null
+    if (!file) return c.json({ error: 'not_found' }, 404)
+    return c.body(new Uint8Array(file.bytes), 200, { 'content-type': file.type, 'content-length': String(file.bytes.length) })
+  })
+
+  app.get('/projects/:id', requireUser, oneAtATime, (c) => {
+    const user = userOf(c)
+    if (!projectReads.hit(user.id)) return c.json({ error: 'rate_limited' }, 429)
+    const row = db.prepare('select data from projects where user_id = ? and id = ?').get(user.id, c.req.param('id')) as { data: string } | undefined
+    return row ? rawJson(c, `{"project":${row.data}}`) : c.json({ error: 'not_found' }, 404)
+  })
+
+  app.put('/projects/:id', requireUser, oneAtATime, limit(MAX_PROJECT_BYTES), async (c) => {
+    const user = userOf(c)
+    if (!projectWrites.hit(user.id)) return c.json({ error: 'rate_limited' }, 429)
+    if (diskLow()) return c.json({ error: 'server_full' }, 507)
+    const project = checkProject(await c.req.json().catch(() => null), now())
     if (!project || project.id !== c.req.param('id')) return c.json({ error: 'bad_project' }, 400)
-    // 영상은 서버에 없다: 이 기록을 받은 다른 브라우저는 영상을 다시 고른다.
-    const record = { ...project, hasMedia: false, owner: user.id }
+    // 영상은 서버에 없다(hasMedia: false): 이 기록을 받은 다른 브라우저는 영상을 다시 고른다.
+    const record = { ...project, owner: user.id }
     const stored = db.prepare('select updated_at, data from projects where user_id = ? and id = ?').get(user.id, project.id) as { updated_at: number; data: string } | undefined
-    if (stored && stored.updated_at > project.updatedAt) return c.json({ error: 'stale', project: JSON.parse(stored.data) }, 409)
+    if (stored && stored.updated_at > project.updatedAt) return rawJson(c, `{"error":"stale","project":${stored.data}}`, 409)
     const data = JSON.stringify(record)
+    const bytes = Buffer.byteLength(data)
     // 계정에 둘 수 있는 만큼만: 작업 수와, 모두 합친 크기(이 작업의 옛 판은 빼고 센다). 화면은 「자리가 찼어요」로 안내한다.
-    const used = db.prepare('select count(*) as count, coalesce(sum(length(data)), 0) as bytes from projects where user_id = ? and id != ?').get(user.id, project.id) as { count: number; bytes: number }
+    const used = db.prepare('select count(*) as count, coalesce(sum(bytes), 0) as bytes from projects where user_id = ? and id != ?').get(user.id, project.id) as { count: number; bytes: number }
     if (!stored && used.count >= MAX_PROJECTS) return c.json({ error: 'too_many' }, 409)
-    if (used.bytes + data.length > MAX_ACCOUNT_BYTES) return c.json({ error: 'storage_full' }, 409)
-    db.prepare('insert into projects (user_id, id, updated_at, data) values (?, ?, ?, ?) on conflict(user_id, id) do update set updated_at = excluded.updated_at, data = excluded.data').run(
-      user.id,
-      project.id,
-      project.updatedAt,
-      data,
-    )
+    if (used.bytes + bytes > MAX_ACCOUNT_BYTES) return c.json({ error: 'storage_full' }, 409)
+    const { card, thumb } = cardOf(record)
+    db.prepare(
+      'insert into projects (user_id, id, updated_at, data, bytes, card, thumb) values (?, ?, ?, ?, ?, ?, ?) on conflict(user_id, id) do update set updated_at = excluded.updated_at, data = excluded.data, bytes = excluded.bytes, card = excluded.card, thumb = excluded.thumb',
+    ).run(user.id, project.id, project.updatedAt, data, bytes, card, thumb)
     return c.json({ ok: true })
   })
 
@@ -440,7 +564,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   const pulseLimiter = createRateLimiter(PULSE_PER_MINUTE, 60_000, now)
   const errorLimiter = createRateLimiter(ERRORS_PER_MINUTE, 60_000, now)
 
-  app.post('/pulse', bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
+  app.post('/pulse', limit(1024), async (c) => {
     const body = (await c.req.json().catch(() => null)) as { event?: unknown } | null
     const event = typeof body === 'object' && body !== null ? body.event : undefined
     if (!isClientEvent(event)) return c.json({ error: 'bad_request' }, 400)
@@ -449,7 +573,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     return c.body(null, 204)
   })
 
-  app.post('/client-error', bodyLimit({ maxSize: MAX_ERROR_BODY, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
+  app.post('/client-error', limit(MAX_ERROR_BODY), async (c) => {
     const error = cleanError(await c.req.json().catch(() => null))
     if (!error) return c.json({ error: 'bad_request' }, 400)
     if (!errorLimiter.hit(visitorOf(c))) return c.json({ error: 'rate_limited' }, 429)
@@ -463,7 +587,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   // 한 곳의 하루 몫. 화면 시험이 10분 몫을 늘렸으면(CONTACT_LIMIT) 하루 몫도 그만큼은 되게.
   const contactDaily = createRateLimiter(Math.max(CONTACT_PER_VISITOR_DAY, config.contactLimit ?? 0), 24 * 60 * 60 * 1000, now)
 
-  app.post('/contact', bodyLimit({ maxSize: MAX_CONTACT_BYTES, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
+  app.post('/contact', limit(MAX_CONTACT_BYTES), async (c) => {
     const message = parseContact(await c.req.json().catch(() => null))
     if (message === null) return c.json({ error: 'bad_request' }, 400)
     // 방문자 주소는 메모리에만 있고 24시간 안에 사라진다(문의와 함께 저장하지 않는다)
@@ -514,7 +638,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
 
   app.get('/assist/health', async (c) => c.json({ ready: assist ? await assist.ready() : false }))
 
-  app.post('/assist/edit', bodyLimit({ maxSize: 300_000, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
+  app.post('/assist/edit', limit(300_000), async (c) => {
     if (!assist) return c.json({ error: 'assist_off' }, 503)
     const body = (await c.req.json().catch(() => null)) as { instruction?: unknown; lang?: unknown; state?: unknown } | null
     const instruction = typeof body?.instruction === 'string' ? body.instruction.trim() : ''
@@ -538,7 +662,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   })
 
   // 「AI로 강조할 순간 찾기」: 문장과 시간을 보내면 AI 가 고른 순간(문장 번호·글)을 검사해 돌려준다. 말로 고치기와 같은 한도·줄을 쓴다.
-  app.post('/assist/highlights', bodyLimit({ maxSize: 100_000, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
+  app.post('/assist/highlights', limit(100_000), async (c) => {
     if (!assist) return c.json({ error: 'assist_off' }, 503)
     const request = parseHighlightRequest(await c.req.json().catch(() => null))
     if (!request) return c.json({ error: 'bad_request' }, 400)
@@ -559,7 +683,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
 
   // ── Claude·ChatGPT 커넥터(MCP)와 그 초안 ──
   const connector = createConnector({ db: drafts, now, siteOrigin: config.siteOrigin, enabled: config.connector ?? true, onUse: (event) => pulse.count(event, 'connector') })
-  app.all('/mcp', (c) => connector.handle(c.req.raw, visitorOf(c)))
+  app.all('/mcp', readsCapped, (c) => connector.handle(c.req.raw, visitorOf(c)))
 
   /** 「편집기로 열기」 주소(?draft=)가 가리키는 대본·스타일. 7일이 지났거나 없으면 404. */
   app.get('/drafts/:id', (c) => {

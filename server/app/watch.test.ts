@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SMTPServer } from 'smtp-server'
-import { createChecks, createSmtpMailer, createWatchdog, smtpTransport } from './watch'
+import { LOAD_REFUSALS, createChecks, createSmtpMailer, createWatchdog, smtpTransport } from './watch'
 import type { CheckResult, Mailer } from './watch'
 
 const MIN = 60_000
@@ -143,6 +143,22 @@ describe('확인 항목', () => {
     ])
     const none = createChecks({ webUrl: null, asrUrl: null, assist: null, dataDir, backupDays: 0, diskMinBytes: 0, now: () => NOW, fetchImpl: fetchFrom({}) })
     expect((await none()).map((item) => item.id)).toEqual(['disk'])
+  })
+
+  it('요청 몰림: 지난 확인 뒤로 자리가 없어 돌려보낸 요청이 많으면 문제', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'rm-watch-'))
+    let refused = 0
+    const run = createChecks({ webUrl: null, asrUrl: null, assist: null, dataDir, backupDays: 0, diskMinBytes: 0, now: () => NOW, fetchImpl: fetchFrom({}), refused: () => refused })
+    const load = async () => (await run()).find((item) => item.id === 'load')
+    expect(await load()).toEqual({ id: 'load', ok: true, detail: 'no refused requests' })
+    // 한두 개는(브라우저가 탭을 여럿 연 정도) 문제로 보지 않는다
+    refused = LOAD_REFUSALS - 1
+    expect(await load()).toMatchObject({ ok: true })
+    refused = LOAD_REFUSALS
+    expect(await load()).toEqual({ id: 'load', ok: false, detail: `${LOAD_REFUSALS} requests refused (too many open at once)` })
+    // 세는 곳을 주지 않으면 이 항목은 없다
+    const none = createChecks({ webUrl: null, asrUrl: null, assist: null, dataDir, backupDays: 0, diskMinBytes: 0, now: () => NOW, fetchImpl: fetchFrom({}) })
+    expect((await none()).some((item) => item.id === 'load')).toBe(false)
   })
 
   it('저장 공간이 기준보다 적으면 문제', async () => {

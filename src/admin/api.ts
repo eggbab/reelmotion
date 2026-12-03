@@ -4,7 +4,7 @@ import type { PulseEvent } from '../pulseEvents'
 /**
  * 관리자 화면이 앱 서버(/api/admin — server/app/app.ts)와 이야기하는 곳. 관리자가 아니면 서버가 401·403 을 준다.
  */
-export type AdminCheck = { id: 'web' | 'asr' | 'assist' | 'disk' | 'backup'; ok: boolean; detail: string; since: number }
+export type AdminCheck = { id: 'web' | 'asr' | 'assist' | 'disk' | 'backup' | 'load'; ok: boolean; detail: string; since: number }
 export type AdminUser = { id: string; email: string; name: string; plan: string; planUntil: number | null; createdAt: number; exports: number; projects: number }
 export type AdminOverview = {
   status: { checkedAt: number | null; checks: AdminCheck[] }

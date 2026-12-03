@@ -15,7 +15,19 @@ describe('앱 서버 설정', () => {
   it('쿠키 Secure 는 https 사이트면 기본으로 켜고, 가짜 로그인은 기본으로 끈다', () => {
     expect(readConfig({ SITE_ORIGIN: 'https://x.test' })).toMatchObject({ secureCookies: true, devLogin: false })
     expect(readConfig({})).toMatchObject({ secureCookies: false, devLogin: false, port: 8787 })
-    expect(readConfig({ AUTH_DEV: '1', COOKIE_SECURE: '0', SITE_ORIGIN: 'https://x.test' })).toMatchObject({ secureCookies: false, devLogin: true })
+    expect(readConfig({ AUTH_DEV: '1', COOKIE_SECURE: '0', SITE_ORIGIN: 'http://127.0.0.1:8080' })).toMatchObject({ secureCookies: false, devLogin: true })
+    expect(readConfig({ COOKIE_SECURE: '0', SITE_ORIGIN: 'https://x.test' })).toMatchObject({ secureCookies: false, devLogin: false })
+  })
+
+  it('가짜 로그인은 운영 설정(https 주소나 구글 비밀값)과 함께 켜지지 않는다 — 서버가 뜨지 않는다', () => {
+    expect(() => readConfig({ AUTH_DEV: '1', SITE_ORIGIN: 'https://x.test' })).toThrow(/AUTH_DEV/)
+    expect(() => readConfig({ AUTH_DEV: 'true', COOKIE_SECURE: '0', SITE_ORIGIN: 'https://x.test' })).toThrow(/AUTH_DEV/)
+    expect(() => readConfig({ AUTH_DEV: '1', GOOGLE_CLIENT_SECRET: 's' })).toThrow(/AUTH_DEV/)
+    // 시험·개발(http, 구글 없음)에서는 켤 수 있다
+    expect(readConfig({ AUTH_DEV: '1' }).devLogin).toBe(true)
+    expect(readConfig({ AUTH_DEV: '1', SITE_ORIGIN: 'http://localhost:5173' }).devLogin).toBe(true)
+    // 끈 채로는 운영 설정이 그대로 뜬다
+    expect(readConfig({ AUTH_DEV: '0', SITE_ORIGIN: 'https://x.test', GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 's' }).devLogin).toBe(false)
   })
 
   it('요금제 한도는 기본으로 끄고(베타), 1 일 때만 켠다', () => {

@@ -795,7 +795,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const mounted = useRef(true)
   const discarded = useRef(false)
   const ownerRef = useRef(initial.owner)
-  const [syncState, setSyncState] = useState<'off' | 'synced' | 'failed' | 'stale' | 'full'>('off')
+  const [syncState, setSyncState] = useState<'off' | 'synced' | 'failed' | 'stale' | 'full' | 'large'>('off')
   const onSavedRef = useRef(onSaved)
   useEffect(() => {
     onSavedRef.current = onSaved
@@ -1037,7 +1037,9 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
             ? accountCopy.syncStale
             : syncState === 'full'
               ? accountCopy.syncFull
-              : copy.projects.saved,
+              : syncState === 'large'
+                ? accountCopy.syncLarge
+                : copy.projects.saved,
     savedNoVideo: copy.projects.savedNoVideo,
     failed: copy.projects.failed,
     unavailable: copy.projects.unavailable,

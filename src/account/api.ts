@@ -9,6 +9,7 @@ import { release } from '../http'
 export type Account = { id: string; email: string; name: string; plan: string; planUntil: number | null; createdAt: number }
 export type Billing = { enforced: boolean; connected: boolean; provider: string | null }
 export type Me = { user: Account | null; login: { google: boolean; dev: boolean }; billing: Billing; usage: { month: string; exports: number } | null; admin?: boolean }
+/** 계정에 있는 작업의 목록 한 줄. thumbnail 은 그림이 아니라 그림 주소(/api/projects/…/thumb — 보이는 카드만 받는다). */
 export type RemoteSummary = { id: string; name: string; updatedAt: number; createdAt: number; duration: number; portrait: boolean; thumbnail: string | null; source: ProjectSource }
 
 const json = { 'content-type': 'application/json' }
@@ -67,9 +68,10 @@ export async function getRemote(id: string): Promise<SavedProject | null> {
 
 /**
  * stale: 다른 기기에서 더 나중에 고친 판이 서버에 있다(덮지 않았다).
- * full: 계정에 둘 자리가 찼다(작업 500개 또는 합쳐 100MB — server/app/app.ts). 이 브라우저에는 그대로 저장돼 있다.
+ * full: 계정에 둘 자리가 찼다(작업 500개 또는 합쳐 50MB — server/app/app.ts). 이 브라우저에는 그대로 저장돼 있다.
+ * large: 이 작업 하나가 계정에 두기에는 너무 크다(1MB — 한 시간쯤 되는 영상의 받아쓰기). 다시 해도 같으므로 「아직」이라고 하지 않는다.
  */
-export async function putRemote(project: SavedProject): Promise<'ok' | 'stale' | 'full' | 'failed'> {
+export async function putRemote(project: SavedProject): Promise<'ok' | 'stale' | 'full' | 'large' | 'failed'> {
   try {
     const response = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, { method: 'PUT', headers: json, body: JSON.stringify(project) })
     if (response.ok) {
@@ -78,7 +80,7 @@ export async function putRemote(project: SavedProject): Promise<'ok' | 'stale' |
     }
     if (response.status !== 409) {
       release(response)
-      return 'failed'
+      return response.status === 413 ? 'large' : 'failed'
     }
     const error = ((await response.json().catch(() => null)) as { error?: string } | null)?.error
     return error === 'too_many' || error === 'storage_full' ? 'full' : 'stale'

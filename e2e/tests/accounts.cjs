@@ -59,6 +59,17 @@ needMedia(VIDEO)
   await two.page.waitForSelector('.ed-start .project')
   const card = two.page.locator('.ed-start .project', { hasText: 'Synced talk' })
   ok('device 2 sees account project', (await card.count()) === 1 && /Choose the video again/.test(await card.innerText()))
+  // 계정에만 있는 작업의 그림은 목록에 실려 오지 않는다: 목록에는 그림 주소만 있고, 보이는 카드의 그림만 따로 받는다
+  const picture = await card
+    .locator('.project__thumb img')
+    .evaluate(async (img) => {
+      if (!img.complete) await new Promise((done) => ((img.onload = done), (img.onerror = done)))
+      return { src: img.getAttribute('src'), width: img.naturalWidth }
+    })
+    .catch((error) => ({ src: String(error).slice(0, 80), width: 0 }))
+  ok('device 2 loads the picture by its address', /^\/api\/projects\/[\w-]+\/thumb\?v=\d+$/.test(picture.src) && picture.width > 0, JSON.stringify(picture))
+  const list = await two.page.evaluate(async () => (await (await fetch('/api/projects')).text()).length)
+  ok('the project list carries no pictures', list < 2000, `${list} characters`)
   await card.locator('.project__open').click()
   await two.page.waitForSelector('.reconnect')
   ok('device 2 opens with reconnect', (await two.page.locator('.block').count()) === blocks)
