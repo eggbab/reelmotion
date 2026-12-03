@@ -7,7 +7,7 @@ import type { Db } from './db'
  * 운영자가 고장과 쓰임을 보는 두 가지(관리자 화면). 누가 했는지는 남기지 않는다 — IP·계정·브라우저 원문을 넣을 칸이 없다.
  *  - 쓰임 숫자: 서울 날짜 · 사건 이름 · 브라우저 종류(크롬-윈도우 같은 이름)마다 횟수만. 400일 뒤 지운다.
  *  - 브라우저 오류: 편집기가 이용자 브라우저에서 고장 났을 때의 오류 글·쪽 주소(물음표 뒤는 지운다)·브라우저 종류·판 번호.
- *    같은 오류는 한 줄로 모아 횟수만 올린다. 30일 뒤 지우고, 가짓수는 200개까지.
+ *    같은 오류는 한 줄로 모아 횟수만 올린다. 30일 뒤 지우고, 가짓수는 200개까지(넘치면 덜 일어난 것부터, 그 가운데 오래된 것부터 지운다).
  * 접속 기록을 남기지 않는 설계라 이것이 없으면 「아이폰에서 내보내기가 다 실패한다」 같은 일을 알 길이 없다.
  * 개인정보처리방침에 적었다 — 모으는 것을 바꾸면 src/site/legal/privacy.ts 도 함께 고친다.
  */
@@ -16,6 +16,11 @@ export const MAX_ERROR_GROUPS = 200
 export const PULSE_DAYS = 400
 export const PULSE_PER_MINUTE = 120
 export const ERRORS_PER_MINUTE = 10
+/**
+ * 새 오류 가짓수는 모두 합쳐 한 시간에 이만큼까지. 넘으면 이미 있는 오류의 횟수만 올린다 — 누가 서로 다른 오류 글을 쏟아부어
+ * 표(200가지)를 금세 갈아 치우고 진짜 오류를 밀어내지 못하게(2026-12-03 보안 점검). 누가 보냈는지는 여기서도 두지 않는다.
+ */
+export const NEW_ERROR_GROUPS_PER_HOUR = 60
 export const MAX_ERROR_BODY = 16 * 1024
 
 const SEOUL = 9 * 60 * 60 * 1000
@@ -92,6 +97,8 @@ export type ErrorGroup = ClientError & { fingerprint: string; agent: string; cou
 export function createPulse({ db, now }: { db: Db; now: () => number }) {
   const bump = db.prepare('insert into pulse_daily (day, event, agent, count) values (?, ?, ?, 1) on conflict (day, event, agent) do update set count = count + 1')
   let swept = ''
+  /** 새 오류 가짓수를 만든 때(지난 한 시간) */
+  let fresh: number[] = []
 
   return {
     /** 사건 하나를 센다 */
@@ -110,11 +117,18 @@ export function createPulse({ db, now }: { db: Db; now: () => number }) {
       const frame = error.stack.split('\n').find((line) => /^\s*at\s|@/.test(line)) ?? ''
       const fingerprint = createHash('sha256').update(`${error.message}\n${frame.trim()}\n${error.version}`).digest('hex').slice(0, 32)
       db.prepare('delete from client_errors where last_at <= ?').run(at - ERROR_DAYS * DAY)
+      if (db.prepare('select 1 from client_errors where fingerprint = ?').get(fingerprint) === undefined) {
+        fresh = fresh.filter((time) => time > at - 60 * 60 * 1000)
+        if (fresh.length >= NEW_ERROR_GROUPS_PER_HOUR) return
+        fresh.push(at)
+      }
       db.prepare(
         `insert into client_errors (fingerprint, message, stack, page, agent, version, count, first_at, last_at) values (?, ?, ?, ?, ?, ?, 1, ?, ?)
          on conflict (fingerprint) do update set count = count + 1, last_at = excluded.last_at, agent = excluded.agent, page = excluded.page`,
       ).run(fingerprint, error.message, error.stack, error.page, agent, error.version, at, at)
-      db.prepare('delete from client_errors where fingerprint in (select fingerprint from client_errors order by last_at desc, fingerprint limit -1 offset ?)').run(MAX_ERROR_GROUPS)
+      // 가짓수가 넘치면 덜 일어난 것부터, 그 가운데 오래된 것부터 지운다(방금 온 것은 두고) — 자주 나는 오류가 한 번뿐인 것들에 밀려나지 않게
+      const extra = (db.prepare('select count(*) as n from client_errors').get() as { n: number }).n - MAX_ERROR_GROUPS
+      if (extra > 0) db.prepare('delete from client_errors where fingerprint in (select fingerprint from client_errors where fingerprint != ? order by count, last_at, fingerprint limit ?)').run(fingerprint, extra)
     },
 
     /** 최근 며칠의 날짜별 횟수(자동 프로그램 제외)와 브라우저별 내보내기 */
@@ -143,7 +157,7 @@ export function createPulse({ db, now }: { db: Db; now: () => number }) {
       }
     },
 
-    errors(limit = 50): ErrorGroup[] {
+    errors(limit = MAX_ERROR_GROUPS): ErrorGroup[] {
       const rows = db.prepare('select * from client_errors order by last_at desc, fingerprint limit ?').all(limit) as (ClientError & { fingerprint: string; agent: string; count: number; first_at: number; last_at: number })[]
       return rows.map(({ first_at, last_at, ...row }) => ({ ...row, firstAt: first_at, lastAt: last_at }))
     },

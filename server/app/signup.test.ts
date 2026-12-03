@@ -28,15 +28,18 @@ function setup(options: { perVisitor?: number; perDay?: number; mailer?: Mailer 
   const request = (path: string, init: RequestInit & { ip?: string } = {}) => {
     const headers = new Headers(init.headers)
     if (init.method && init.method !== 'GET') headers.set('origin', ORIGIN)
-    headers.set('x-forwarded-for', init.ip ?? '203.0.113.9')
+    headers.set('x-real-ip', init.ip ?? '203.0.113.9')
     return app.request(path, { ...init, headers })
   }
   /** 구글 로그인을 끝까지: 돌아간 주소와 쿠키(없으면 null) */
   const login = async (who: string, ip?: string) => {
     const start = await request('/api/auth/google?next=/ko/app', { ip })
     const state = new URL(start.headers.get('location')!).searchParams.get('state')!
-    const back = await request(`/api/auth/google/callback?state=${state}&code=${who}`, { ip })
-    return { location: back.headers.get('location'), cookie: back.headers.get('set-cookie')?.split(';')[0] ?? null }
+    // 로그인을 시작한 브라우저의 쿠키를 들고 돌아온다
+    const started = start.headers.getSetCookie()[0].split(';')[0]
+    const back = await request(`/api/auth/google/callback?state=${state}&code=${who}`, { ip, headers: { cookie: started } })
+    const session = back.headers.getSetCookie().find((item) => item.startsWith('__Host-rm_session='))
+    return { location: back.headers.get('location'), cookie: session?.split(';')[0] ?? null }
   }
   const users = () => (db.prepare('select count(*) as n from users').get() as { n: number }).n
   return { db, request, login, users, sent, advance: (ms: number) => (now += ms) }

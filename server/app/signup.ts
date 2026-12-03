@@ -5,6 +5,7 @@ import type { Db } from './db'
  * 가입 남용 막기: **새 계정 만들기만** 센다(이미 있는 계정의 로그인은 세지 않는다). 가입은 구글 계정으로만 되므로 구글의 가입 심사가
  * 첫 번째 문이고, 여기서는 자동 프로그램이 계정을 쏟아붓는 것을 막는다.
  * - 한 곳(IP)에서 24시간에 SIGNUP_PER_VISITOR 개까지. 학교·회사·통신사처럼 여러 사람이 한 주소를 쓰는 곳이 있어 넉넉히 둔다.
+ *   방문자 주소를 모르면(null — visitor.ts) 모두를 한 묶음으로 센다(한 곳 몫의 SHARED_FACTOR 배).
  *   IP 는 서버 메모리에만 24시간까지 두고 저장하지 않는다(개인정보처리방침 「보유 기간」 — 바꾸면 방침도).
  * - 모두 합쳐 24시간에 SIGNUP_PER_DAY 개까지(계정 저장소에서 센다). 넘으면 새 가입을 닫고 운영자에게 한 번 알린다.
  *   사람이 정말 몰린 것이면 deploy/.env 의 SIGNUP_PER_DAY 를 올린다(docs/operations.md 「가입 남용 막기」).
@@ -27,7 +28,7 @@ export function createSignupGate(options: { db: Db; now: () => number; perVisito
     last24h,
     paused: () => last24h() >= perDay,
     /** 새 계정을 만들어도 되는지. 'ok' 면 이 곳(IP)의 횟수에 하나를 더한다 — 막힌 시도는 세지 않는다 */
-    allow(visitor: string): SignupVerdict {
+    allow(visitor: string | null): SignupVerdict {
       const count = last24h()
       if (count >= perDay) {
         // 닫힌 동안 알림은 24시간에 한 번

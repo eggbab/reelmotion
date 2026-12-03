@@ -9,6 +9,22 @@ export function clampText(text: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : text.trim()
 }
 
+/** 문장 끝 부호 */
+const END_MARKS = '.!?…。！？~'
+
+/**
+ * 글 끝에 붙은 문장 부호(와 그 뒤의 빈칸)를 뗀다. 끝에 부호가 없으면 그대로 돌려준다.
+ * 정규식 `[.!?…]+\s*$` 로 하면 부호가 길게 이어진 글(「~~~~…x」)에서 글자 수의 제곱만큼 걸린다 —
+ * 커넥터는 누구나 부를 수 있어서, 그런 글 한 통이 서버를 20초 멈출 수 있었다(2026-12-03 보안 점검). 그래서 끝에서부터 손으로 센다.
+ */
+export function stripSentenceEnd(text: string, marks: string = END_MARKS): string {
+  let end = text.length
+  while (end > 0 && /\s/.test(text[end - 1])) end--
+  let cut = end
+  while (cut > 0 && marks.includes(text[cut - 1])) cut--
+  return cut === end ? text : text.slice(0, cut)
+}
+
 export type Script = 'en' | 'ko' | 'ja'
 
 const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u

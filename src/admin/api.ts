@@ -16,6 +16,8 @@ export type AdminOverview = {
   alerts: { email: string | null; mail: boolean }
   messages: { open: number }
   signups: { last24h: number; perDay: number; paused: boolean }
+  /** 방문자 주소가 웹 서버에서 넘어오는지(server/app/visitor.ts). missing 이면 방문자별 한도가 모두를 한 묶음으로 센다 */
+  visitors: 'ok' | 'missing' | 'unknown'
   settings: { enforced: boolean; billing: boolean; googleLogin: boolean; connector: boolean }
 }
 
@@ -99,11 +101,13 @@ export async function clearErrors(): Promise<boolean> {
   return response?.ok === true
 }
 
-/** 문의하기로 온 것(server/app/inbox.ts) — 최근 100개 */
+/** 문의하기로 온 것(server/app/inbox.ts) — 최근 100개씩. before(문의 번호)를 주면 그보다 먼저 온 것 */
 export type AdminMessage = { id: number; createdAt: number; kind: 'question' | 'bug' | 'idea' | 'billing'; body: string; email: string | null; lang: string; page: string; doneAt: number | null }
 
-export async function fetchMessages(): Promise<{ messages: AdminMessage[]; open: number } | null> {
-  return okJson<{ messages: AdminMessage[]; open: number }>(fetch('/api/admin/messages', { cache: 'no-store' }))
+export type AdminMessages = { messages: AdminMessage[]; open: number; total: number }
+
+export async function fetchMessages(before?: number): Promise<AdminMessages | null> {
+  return okJson<AdminMessages>(fetch(`/api/admin/messages${before === undefined ? '' : `?before=${before}`}`, { cache: 'no-store' }))
 }
 
 export async function markMessage(id: number, done: boolean): Promise<boolean> {

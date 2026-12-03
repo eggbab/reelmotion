@@ -1,6 +1,6 @@
 import { looksBareNoun, markedNoun, stripParticle } from './korean'
 import type { FoundNumber } from './numbers'
-import { joinJapanese, scriptOf } from './text'
+import { joinJapanese, scriptOf, stripSentenceEnd } from './text'
 
 /**
  * 숫자 그래픽의 설명 글: 큰 숫자 아래에 「무엇의 숫자인지」를 짧게 적는다.
@@ -10,7 +10,6 @@ import { joinJapanese, scriptOf } from './text'
  * 사전 없이 하는 어림이라 완전하지 않다. 규칙을 바꿀 때는 label.test.ts 의 문장들로 확인한다.
  */
 
-const SENTENCE_END = /[.!?…。！？~]+\s*$/
 const hasDigit = (text: string) => /\d/.test(text)
 const chars = (text: string) => [...text].length
 
@@ -36,7 +35,7 @@ function clauseOf(text: string, n: FoundNumber): { before: string; after: string
       break
     }
   }
-  return { before: text.slice(start, n.index), after: text.slice(from, end).replace(SENTENCE_END, '') }
+  return { before: text.slice(start, n.index), after: stripSentenceEnd(text.slice(from, end)) }
 }
 
 /* ───────────── 한국어 ───────────── */
@@ -84,7 +83,7 @@ function koBeforeWords(before: string, keepTrail = false): string[] {
 
 /** 풀이말이 「○○입니다·○○이에요」일 때의 ○○(앞에 꾸미는 이름이 하나 있으면 함께) */
 function koPredicateNoun(sentence: string, from = 0): string {
-  const text = sentence.replace(SENTENCE_END, '').trim()
+  const text = stripSentenceEnd(sentence).trim()
   const copula = text.match(KO_COPULA)
   if (!copula) return ''
   const body = text.slice(0, text.length - copula[0].length)
@@ -156,7 +155,7 @@ function koStatLabel(sentence: string, n: FoundNumber): string {
   if (subject) {
     const noun = koPredicateNoun(sentence, n.index + n.raw.length)
     if (noun) return noun
-    const rest = sentence.slice(n.index + n.raw.length + 1).replace(SENTENCE_END, '').trim()
+    const rest = stripSentenceEnd(sentence.slice(n.index + n.raw.length + 1)).trim()
     if (rest && !hasDigit(rest) && chars(rest) <= 12 && !/[,，]/.test(rest)) return rest
   }
 
@@ -177,7 +176,7 @@ function koStatLabel(sentence: string, n: FoundNumber): string {
   if (predicate) return predicate
   // 기간(30분 정도 책을 읽어요 · 하루 12시간 일해요): 그동안 하는 일 — 숫자 뒤의 짧은 풀이말을 그대로 쓴다
   if (KO_DURATION.test(n.suffix)) {
-    const doing = after.replace(KO_APPROX_AFTER, '').replace(/^\s*(동안|만에|째)(?=\s|$)/, '').replace(SENTENCE_END, '').trim()
+    const doing = stripSentenceEnd(after.replace(KO_APPROX_AFTER, '').replace(/^\s*(동안|만에|째)(?=\s|$)/, '')).trim()
     if (doing && !hasDigit(doing) && chars(doing) <= 14 && !/[,，]/.test(doing)) return doing
   }
   return ''
@@ -255,7 +254,7 @@ function jaAdjacentNoun(before: string, particles: string[]): string {
 }
 
 function jaPredicateNoun(sentence: string, from: number): string {
-  const text = sentence.replace(SENTENCE_END, '').trim()
+  const text = stripSentenceEnd(sentence).trim()
   const copula = text.match(JA_COPULA)
   if (!copula) return ''
   const body = text.slice(from, text.length - copula[0].length)
@@ -311,7 +310,7 @@ function jaStatLabel(sentence: string, n: FoundNumber): string {
   if (JA_DURATION.test(n.suffix)) {
     let at = 0
     while (JA_APPROX_AFTER.has(afterTokens[at]?.text ?? '') || ['間', 'も', 'ずつ'].includes(afterTokens[at]?.text ?? '')) at += 1
-    const doing = afterTokens.slice(at).map((token) => token.text).join('').replace(SENTENCE_END, '')
+    const doing = stripSentenceEnd(afterTokens.slice(at).map((token) => token.text).join(''))
     if (doing && !hasDigit(doing) && chars(doing) <= 14 && !/^(は|が|を|に|で|の|と|も|です|だ|でし)/.test(doing)) return doing
   }
   return ''
@@ -338,8 +337,7 @@ const EN_ADVERBIAL = new Set(
 const EN_PRONOUN = new Set('i we you they he she it my our your their his her its me us them'.split(' '))
 
 const enWords = (text: string) =>
-  text
-    .replace(SENTENCE_END, '')
+  stripSentenceEnd(text)
     .trim()
     .split(/\s+/)
     .filter(Boolean)

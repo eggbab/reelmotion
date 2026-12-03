@@ -15,10 +15,13 @@ import type { LegalDocs } from './types'
  * - 기기에 저장: 「내 작업」(IndexedDB `reelmotion` — 작업과 넣은 영상, src/editor/store.ts), 언어 선택(localStorage `reelmotion.lang`),
  *   닫은 공지의 판 번호(localStorage `reelmotion.notice.closed` — src/site/notice.ts),
  *   편집기 화면 파일(Cache Storage `reelmotion-<판>` — 서비스 워커 src/pwa/sw.ts, 편집기를 연 사람만),
- *   브라우저 안 받아쓰기 모델 파일(브라우저 캐시). 쿠키는 로그인했을 때 로그인 유지 하나(rm_session, 30일 — server/app/sessions.ts).
+ *   브라우저 안 받아쓰기 모델 파일(브라우저 캐시). 쿠키는 로그인했을 때 로그인 유지 하나(__Host-rm_session, 30일씩 늘리되 처음 로그인부터
+ *   180일까지 — server/app/sessions.ts)와, 구글 로그인을 하는 10분 동안 그 브라우저를 알아보는 하나(__Host-rm_login — app.ts 의 로그인 주소).
+ * - 방문자 주소(server/app/visitor.ts, 2026-12-03): 남용 막기는 웹 서버가 넘겨준 주소(IPv6 는 앞 64비트)를 메모리에서만 센다. 저장·기록하지 않는다.
+ *   두는 시간: 가입·문의·커넥터의 링크 만들기 24시간, 말로 고치기·로그인 시작 10분, 쓰임 횟수·오류·커넥터의 그 밖 요청 1분.
  * - Claude·ChatGPT 커넥터(server/app/connect.ts, /mcp): 그 서비스가 보낸 대본·스타일·언어만 받는다(누가 보냈는지는 모른다).
  *   계획만 볼 때는 저장하지 않고, 「편집기로 열기」는 초안을 최대 7일 둔다(drafts.db — 백업에 넣지 않는다. 표가 차면 더 일찍 지울 수 있다).
- *   남용 막기로 링크를 만든 횟수를 셀 때 요청을 보낸 곳의 IP(보통 그 서비스의 서버)를 메모리에 1분까지.
+ *   남용 막기로 요청·링크를 만든 횟수를 셀 때 요청을 보낸 곳의 IP(보통 그 서비스의 서버)를 메모리에 24시간까지(하루 몫을 센다).
  * - 계정(server/app, 2026-11-15): 구글 로그인(고유번호·메일·이름), 로그인한 사람의 작업(영상 제외)을 서버 SQLite 에. 탈퇴하면 바로 지운다.
  * - 말로 고치기(server/app/assist.ts)·AI 로 강조할 순간 찾기(server/app/highlights.ts — 대본의 문장과 시간): 우리 서버의 AI 가 읽고 버린다. 로그인하지 않았으면 남용 막기로 IP 를 메모리에 10분까지.
  * - 내보내기(server/app/app.ts /api/usage/export): 내보내기 전에 영상 길이(초)만 받아 요금제 한도를 보고 버린다. 다 만들면 로그인한 사람의
@@ -29,7 +32,7 @@ import type { LegalDocs } from './types'
  *   날짜마다 횟수로만 센다(400일). 편집기에서 오류가 나면 오류 글·자취·쪽 주소(물음표 뒤 제외)·브라우저 종류·판 번호(30일, 200가지까지).
  *   계정·IP·브라우저 원문은 저장하지 않는다(칸이 없다). 남용 막기로 IP 를 메모리에 1분까지. 같은 저장소라 하루 백업에 들어간다.
  * - 문의(server/app/inbox.ts, 2026-11-19): 종류·내용·답장 받을 메일(적었을 때만)·화면 언어·보낸 쪽 주소(물음표 뒤 제외). 계정·IP 는 함께 저장하지 않는다.
- *   3년 두고 지운다. 남용 막기로 IP 를 메모리에 10분까지. 같은 저장소라 하루 백업에 들어간다. 운영자에게 가는 알림 메일에는 번호·종류만.
+ *   3년 두고 지운다. 남용 막기로 IP 를 메모리에 24시간까지(한 곳의 하루 몫). 같은 저장소라 하루 백업에 들어간다. 운영자에게 가는 알림 메일에는 번호·종류만.
  *   답은 회사 메일(vmelabs@outlook.com — Microsoft Outlook)에서 보낸다 → 위탁·국외 이전(Microsoft). 메일함의 답장도 3년 뒤 지운다(docs/operations.md).
  * - 내 정보 내려받기(server/app/export-data.ts, 2026-11-19): 로그인한 본인에게 계정·요금제·달마다 내보내기 수·로그인 시각·저장한 작업을 한 파일로.
  * - 가입 남용 막기(server/app/signup.ts, 2026-12-03): 새 계정을 만든 횟수를 한 곳(IP)마다 세느라 IP 를 메모리에 24시간까지(저장 안 함). 「로그인 기록」 줄에 적었다.
@@ -86,12 +89,12 @@ export const PRIVACY: LegalDocs = {
               '말소리: 받아 적는 동안 서버의 메모리에만 두고, 결과를 돌려주면 바로 지웁니다. 디스크에 저장하지 않습니다.',
               '접속 정보: 접속 기록을 남기지 않습니다. 서버 오류를 고치기 위한 기록에도 IP 주소와 말소리를 남기지 않습니다.',
               '계정 정보, 계정에 저장한 작업, 내보내기 횟수: 탈퇴할 때까지 보관하고, 탈퇴하면 바로 지웁니다. 작업 하나는 「내 작업」에서 지우면 바로 지웁니다. 한도를 확인할 때 받은 영상 길이는 저장하지 않습니다.',
-              '로그인 기록: 로그인 유지 기간(30일, 쓸 때마다 다시 30일)이 끝나거나 로그아웃하면 지웁니다. 계정을 한꺼번에 많이 만드는 것을 막으려고, 새 계정을 만든 횟수를 세는 동안 IP 주소를 서버 메모리에 24시간까지 둡니다(저장하지 않습니다).',
-              '커넥터로 보낸 대본: 계획만 볼 때는 돌려주면 바로 지웁니다. 「편집기로 열기」로 링크를 만들면 그 대본과 스타일을 최대 7일 보관한 뒤 지우며, 백업에는 넣지 않습니다. 그동안 링크를 아는 사람은 그 대본을 열 수 있습니다. 남용을 막으려고 링크를 만든 횟수를 셀 때, 요청을 보낸 서버(보통 Claude·ChatGPT 의 서버)의 IP 주소를 서버 메모리에 1분까지 둡니다.',
+              '로그인 기록: 로그인 유지 기간(30일, 쓸 때마다 다시 30일, 처음 로그인한 때부터 최대 180일)이 끝나거나 로그아웃하면 지웁니다. 계정을 한꺼번에 많이 만드는 것을 막으려고, 새 계정을 만든 횟수를 세는 동안 IP 주소를 서버 메모리에 24시간까지, 로그인을 시작한 횟수를 세는 동안 10분까지 둡니다(저장하지 않습니다).',
+              '커넥터로 보낸 대본: 계획만 볼 때는 돌려주면 바로 지웁니다. 「편집기로 열기」로 링크를 만들면 그 대본과 스타일을 최대 7일 보관한 뒤 지우며, 백업에는 넣지 않습니다. 그동안 링크를 아는 사람은 그 대본을 열 수 있습니다. 남용을 막으려고 요청과 링크를 만든 횟수를 셀 때, 요청을 보낸 서버(보통 Claude·ChatGPT 의 서버)의 IP 주소를 서버 메모리에 24시간까지 둡니다(저장하지 않습니다).',
               '백업: 장애에 대비해 계정 정보, 계정에 저장한 작업, 내보내기 횟수, 쓰임 횟수와 오류, 문의를 하루 한 번 백업하고, 30일이 지난 백업은 지웁니다. 그래서 탈퇴하거나 지운 정보도 백업에는 최대 30일 남을 수 있습니다.',
               '말로 고치기·AI 그래픽 찾기에 보낸 글: 답을 돌려주면 바로 지웁니다. 로그인하지 않았으면 남용을 막으려고 요청 횟수를 셀 때 IP 주소를 서버 메모리에 10분까지 둡니다.',
               '쓰임 횟수와 오류: 날짜별 횟수는 400일, 오류는 30일이 지나면 지웁니다. 남용을 막으려고 요청 횟수를 셀 때 보낸 곳의 IP 주소를 서버 메모리에 1분까지 둡니다.',
-              '문의: 받은 날부터 3년 보관한 뒤 지웁니다(전자상거래 등에서의 소비자보호에 관한 법률의 소비자 불만·분쟁 처리 기록). 메일로 주고받은 답장도 회사 메일함에서 같은 기간이 지나면 지웁니다. 남용을 막으려고 보낸 횟수를 셀 때 IP 주소를 서버 메모리에 10분까지 둡니다.',
+              '문의: 받은 날부터 3년 보관한 뒤 지웁니다(전자상거래 등에서의 소비자보호에 관한 법률의 소비자 불만·분쟁 처리 기록). 메일로 주고받은 답장도 회사 메일함에서 같은 기간이 지나면 지웁니다. 남용을 막으려고 보낸 횟수를 셀 때 IP 주소를 서버 메모리에 24시간까지 둡니다(저장하지 않습니다).',
             ],
           },
         ],
@@ -99,7 +102,7 @@ export const PRIVACY: LegalDocs = {
       {
         title: '이용자 기기에 저장하는 것',
         blocks: [
-          '로그인하면 로그인 유지 쿠키 하나(30일)를 씁니다. 광고 쿠키나 이용자를 알아보는 분석·추적 코드는 없습니다(쓰임 횟수는 누구인지 없이 셉니다).',
+          '로그인하면 로그인 유지 쿠키 하나(30일, 쓰는 동안 이어지며 처음 로그인한 때부터 최대 180일)를 씁니다. 구글 로그인을 하는 동안에는 로그인을 시작한 브라우저를 알아보는 쿠키 하나를 10분까지 더 씁니다. 광고 쿠키나 이용자를 알아보는 분석·추적 코드는 없습니다(쓰임 횟수는 누구인지 없이 셉니다).',
           {
             list: [
               '만든 작업: 대본, 받아 적은 글, 그래픽, 스타일, 작은 미리보기 그림과 넣은 영상 파일을 브라우저 저장소(IndexedDB)에 저장해 「내 작업」에서 다시 열 수 있게 합니다. 회사로 보내지 않으며, 「내 작업」에서 지우면 함께 지워집니다.',
@@ -168,7 +171,7 @@ export const PRIVACY: LegalDocs = {
               '통신 암호화: 회사와 이용자 사이의 통신을 HTTPS 로 암호화합니다.',
               '저장하지 않기: 말소리를 디스크에 쓰지 않고 메모리에서만 처리합니다.',
               '접근 제한: 서버에 접근할 수 있는 사람을 운영자로 한정합니다.',
-              '로그인 보호: 로그인 쿠키는 다른 사이트에서 쓸 수 없게 하고(HttpOnly·SameSite), 서버에는 그 값을 해시로만 둡니다.',
+              '로그인 보호: 로그인 쿠키는 다른 사이트에서 쓸 수 없게 하고(HttpOnly·SameSite), 서버에는 그 값을 해시로만 둡니다. 구글 로그인은 시작한 브라우저에서만 끝낼 수 있습니다.',
             ],
           },
         ],
@@ -228,12 +231,12 @@ export const PRIVACY: LegalDocs = {
               'Speech audio: held only in the server’s memory while it is transcribed, and deleted as soon as the result is returned. It is never written to disk.',
               'Connection information: we keep no access logs. Records we keep to fix server errors contain no IP addresses or audio either.',
               'Account information, projects kept in your account and your export count: kept until you delete your account, then deleted right away. Deleting a project in My projects deletes it right away. The video length we receive to check limits is not kept.',
-              'Login records: deleted when the login period ends (30 days, renewed as you use the Service) or when you log out. To stop accounts being created in bulk, your IP address is held in server memory for up to 24 hours while new accounts are counted (it is not saved).',
-              'Scripts sent through the connector: when you only preview a plan, deleted as soon as the plan is returned. When a link to the editor is made, the script and style are kept for up to 7 days and then deleted, and they are not included in backups. During that time anyone who has the link can open the script. To prevent abuse, the IP address of the server that sent the request (normally a Claude or ChatGPT server) is held in server memory for up to 1 minute to count how many links were made.',
+              'Login records: deleted when the login period ends (30 days, renewed as you use the Service, up to 180 days from the first login) or when you log out. To stop accounts being created in bulk, your IP address is held in server memory for up to 24 hours while new accounts are counted, and for up to 10 minutes while login attempts are counted (it is not saved).',
+              'Scripts sent through the connector: when you only preview a plan, deleted as soon as the plan is returned. When a link to the editor is made, the script and style are kept for up to 7 days and then deleted, and they are not included in backups. During that time anyone who has the link can open the script. To prevent abuse, the IP address of the server that sent the request (normally a Claude or ChatGPT server) is held in server memory for up to 24 hours to count requests and how many links were made (it is not saved).',
               'Backups: to recover from failures, we back up account information, projects kept in accounts, export counts, usage counts and errors, and messages once a day, and delete backups older than 30 days. Information you delete, including a closed account, may therefore remain in a backup for up to 30 days.',
               'Text sent for chat editing and AI moments: deleted as soon as the answer is returned. If you are not logged in, your IP address is held in server memory for up to 10 minutes to count requests and prevent abuse.',
               'Usage counts and errors: daily counts are deleted after 400 days and errors after 30 days. To prevent abuse, the IP address a request comes from is held in server memory for up to 1 minute while requests are counted.',
-              'Messages: kept for 3 years from the day we receive them and then deleted (records of consumer complaints and disputes under the Korean Act on Consumer Protection in Electronic Commerce). The replies we exchange by email are also deleted from our mailbox after the same period. To prevent abuse, your IP address is held in server memory for up to 10 minutes to count how many messages are sent.',
+              'Messages: kept for 3 years from the day we receive them and then deleted (records of consumer complaints and disputes under the Korean Act on Consumer Protection in Electronic Commerce). The replies we exchange by email are also deleted from our mailbox after the same period. To prevent abuse, your IP address is held in server memory for up to 24 hours to count how many messages are sent (it is not saved).',
             ],
           },
         ],
@@ -241,7 +244,7 @@ export const PRIVACY: LegalDocs = {
       {
         title: 'What is stored on your device',
         blocks: [
-          'If you log in, we use a single login cookie (30 days). There are no advertising cookies and no analytics or tracking code that recognizes you (usage is counted without knowing who).',
+          'If you log in, we use a single login cookie (30 days, renewed as you use the Service, up to 180 days from the first login). While you are logging in with Google, one more cookie that recognizes the browser that started the login is used for up to 10 minutes. There are no advertising cookies and no analytics or tracking code that recognizes you (usage is counted without knowing who).',
           {
             list: [
               'Your projects: the script, transcript, graphics, style, a small preview image and the video you added are saved in your browser’s storage (IndexedDB) so you can reopen them from My projects. They are not sent to us, and deleting a project in My projects removes them.',
@@ -310,7 +313,7 @@ export const PRIVACY: LegalDocs = {
               'Encryption: connections between you and us are encrypted with HTTPS.',
               'No storage: audio is processed in memory and never written to disk.',
               'Limited access: only the operator can access the servers.',
-              'Login protection: the login cookie cannot be used by other websites (HttpOnly, SameSite), and our server keeps only a hash of it.',
+              'Login protection: the login cookie cannot be used by other websites (HttpOnly, SameSite), and our server keeps only a hash of it. A Google login can only be finished in the browser that started it.',
             ],
           },
         ],
@@ -370,12 +373,12 @@ export const PRIVACY: LegalDocs = {
               '音声: 文字起こしの間だけサーバーのメモリに置き、結果をお返ししたらすぐに消します。ディスクには保存しません。',
               '接続情報: アクセス記録を残しません。サーバーの障害を直すための記録にも、IP アドレスと音声は残しません。',
               'アカウント情報、アカウントに保存したプロジェクト、書き出し回数: 退会するまで保管し、退会するとすぐに消します。プロジェクトは「マイプロジェクト」で削除するとすぐに消します。上限の確認で受け取った動画の長さは保存しません。',
-              'ログインの記録: ログインの保持期間(30日、使うたびに延長)が終わるか、ログアウトすると消します。アカウントの大量作成を防ぐため、新しいアカウントの作成回数を数えるあいだ、IP アドレスをサーバーのメモリに最大24時間置きます(保存はしません)。',
-              'コネクターで送られた台本: 計画を見るだけの場合は、お返ししたらすぐに消します。「エディターで開く」でリンクを作った場合は、その台本とスタイルを最大7日間保管してから消し、バックアップには含めません。その間、リンクを知っている人はその台本を開けます。不正利用を防ぐため、リンクを作った回数を数えるあいだ、要求を送ってきたサーバー(通常は Claude・ChatGPT のサーバー)の IP アドレスをサーバーのメモリに最大1分置きます。',
+              'ログインの記録: ログインの保持期間(30日、使うたびに延長、最初のログインから最長180日)が終わるか、ログアウトすると消します。アカウントの大量作成を防ぐため、新しいアカウントの作成回数を数えるあいだは最大24時間、ログインを開始した回数を数えるあいだは最大10分、IP アドレスをサーバーのメモリに置きます(保存はしません)。',
+              'コネクターで送られた台本: 計画を見るだけの場合は、お返ししたらすぐに消します。「エディターで開く」でリンクを作った場合は、その台本とスタイルを最大7日間保管してから消し、バックアップには含めません。その間、リンクを知っている人はその台本を開けます。不正利用を防ぐため、要求とリンクを作った回数を数えるあいだ、要求を送ってきたサーバー(通常は Claude・ChatGPT のサーバー)の IP アドレスをサーバーのメモリに最大24時間置きます(保存はしません)。',
               'バックアップ: 障害に備えて、アカウント情報・アカウントに保存したプロジェクト・書き出し回数・利用回数とエラー・お問い合わせを1日1回バックアップし、30日を過ぎたバックアップは削除します。そのため、退会や削除をした情報もバックアップには最大30日残ることがあります。',
               '話して直す・AIで見せ場を探すに送った文: 答えをお返ししたらすぐに消します。ログインしていない場合は、不正利用を防ぐため、回数を数えるあいだ IP アドレスをサーバーのメモリに最大10分置きます。',
               '利用回数とエラー: 日ごとの回数は400日、エラーは30日を過ぎると削除します。不正利用を防ぐため、回数を数えるあいだ送信元の IP アドレスをサーバーのメモリに最大1分置きます。',
-              'お問い合わせ: 受け取った日から3年保管したあと削除します(韓国の電子商取引等における消費者保護に関する法律が定める、消費者の不満・紛争処理の記録)。メールでやり取りした返信も、同じ期間がたつと当社のメールボックスから削除します。不正利用を防ぐため、送った回数を数えるあいだ IP アドレスをサーバーのメモリに最大10分置きます。',
+              'お問い合わせ: 受け取った日から3年保管したあと削除します(韓国の電子商取引等における消費者保護に関する法律が定める、消費者の不満・紛争処理の記録)。メールでやり取りした返信も、同じ期間がたつと当社のメールボックスから削除します。不正利用を防ぐため、送った回数を数えるあいだ IP アドレスをサーバーのメモリに最大24時間置きます(保存はしません)。',
             ],
           },
         ],
@@ -383,7 +386,7 @@ export const PRIVACY: LegalDocs = {
       {
         title: '端末に保存するもの',
         blocks: [
-          'ログインすると、ログインを保つ Cookie を1つ(30日)使います。広告の Cookie や、利用者を識別する分析・追跡コードはありません(利用回数は誰かを知らずに数えます)。',
+          'ログインすると、ログインを保つ Cookie を1つ(30日、使うあいだ延長され、最初のログインから最長180日)使います。Google でログインしているあいだは、ログインを開始したブラウザーを見分ける Cookie をもう1つ、最大10分使います。広告の Cookie や、利用者を識別する分析・追跡コードはありません(利用回数は誰かを知らずに数えます)。',
           {
             list: [
               '作ったプロジェクト: 台本、文字起こし、グラフィックス、スタイル、小さなプレビュー画像と入れた動画ファイルを、ブラウザのストレージ(IndexedDB)に保存し、「マイプロジェクト」から開き直せるようにします。当社には送らず、「マイプロジェクト」で削除するとあわせて消えます。',
@@ -452,7 +455,7 @@ export const PRIVACY: LegalDocs = {
               '通信の暗号化: 当社と利用者の間の通信を HTTPS で暗号化します。',
               '保存しない: 音声をディスクに書き込まず、メモリの中だけで処理します。',
               'アクセス制限: サーバーにアクセスできるのは運営者に限ります。',
-              'ログインの保護: ログイン用 Cookie はほかのサイトから使えないようにし(HttpOnly・SameSite)、サーバーにはその値をハッシュでのみ保存します。',
+              'ログインの保護: ログイン用 Cookie はほかのサイトから使えないようにし(HttpOnly・SameSite)、サーバーにはその値をハッシュでのみ保存します。Google でのログインは、開始したブラウザーでしか完了できません。',
             ],
           },
         ],

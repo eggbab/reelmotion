@@ -55,6 +55,19 @@ function Consent({ text }: { text: string }) {
   )
 }
 
+/** 같은 메일의 계정이 다른 구글 계정으로 이미 있을 때(server/app/app.ts 의 findUser): {contact} 자리에 문의하기 링크 */
+function ConflictNote({ copy }: { copy: AccountCopy }) {
+  const { lang } = useLang()
+  const [before, after = ''] = copy.accountConflict.split('{contact}')
+  return (
+    <p className="account-note is-error">
+      {before}
+      <Link to={pagePath('contact', lang)}>{copy.accountConflictLink}</Link>
+      {after}
+    </p>
+  )
+}
+
 /** next: 로그인한 뒤 돌아갈 곳(편집기에서 왔으면 그 작업, 아니면 이 쪽 그대로). */
 function LoginCard({ me, copy, next, toWork, result }: { me: Me; copy: AccountCopy; next: string; toWork: boolean; result: string | null }) {
   const [email, setEmail] = useState('')
@@ -76,6 +89,8 @@ function LoginCard({ me, copy, next, toWork, result }: { me: Me; copy: AccountCo
       {/* 가입 남용 막기(server/app/signup.ts) */}
       {result === 'signup_limited' && <p className="account-note is-error">{copy.signupLimited}</p>}
       {result === 'signup_paused' && <p className="account-note is-error">{copy.signupPaused}</p>}
+      {result === 'account_conflict' && <ConflictNote copy={copy} />}
+      {result === 'too_many' && <p className="account-note is-error">{copy.tooMany}</p>}
       {me.login.google ? (
         <a className="btn-google" href={loginUrl(next)}>
           <GoogleMark />

@@ -3,7 +3,7 @@ import type { Lang } from '../../langs'
 import type { ContactKind } from './rules'
 
 export type ContactDraft = { kind: ContactKind; body: string; email: string; lang: Lang; page: string; website: string }
-/** ok: 받음 · rate_limited: 10분에 5번을 넘음 · unavailable: 오늘 다 받았거나 앱 서버가 없음(정적 사이트만) · failed: 그 밖 */
+/** ok: 받음 · rate_limited: 한 곳에서 10분에 5번이나 하루 20번을 넘음 · unavailable: 오늘 다 받았거나 앱 서버가 없음(정적 사이트만) · failed: 그 밖 */
 export type ContactResult = 'ok' | 'rate_limited' | 'unavailable' | 'failed'
 
 /** 문의 보내기(server/app/app.ts 의 POST /api/contact) */

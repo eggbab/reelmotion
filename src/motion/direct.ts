@@ -5,28 +5,65 @@ import { itemLabel, statLabel } from './label'
 import { findNumbers } from './numbers'
 import { spellNumbers } from './spelled'
 import type { FoundNumber } from './numbers'
-import { clampText, fitText, fitTitle, formatNumber, joinJapanese, scriptOf } from './text'
+import { clampText, fitText, fitTitle, formatNumber, joinJapanese, scriptOf, stripSentenceEnd } from './text'
 import type { Graphic } from './types'
 
 export type Sentence = { words: Word[]; text: string; start: number; end: number }
 
 const SENTENCE_END = /[.!?。！？]$/
 const GAP_SECONDS = 0.7
+/**
+ * 한 문장으로 다루는 가장 긴 글(글자)과 낱말 수. 마침표도 쉼도 없이 길게 이어진 말(부호 없는 받아쓰기, 줄글로 붙여 넣은 대본)은
+ * 이 안에서 나눈다 — 쉼표가 있으면 쉼표 뒤, 없으면 가장 길게 쉰 곳, 그것도 없으면 그 자리에서.
+ * 문장마다 하는 일(숫자·이름·인용 찾기)이 글 길이에 묶이도록 하는 한도이기도 하다: 문장 하나가 끝없이 길면 그 일이
+ * 글자 수의 제곱으로 늘어, 일부러 만든 글 한 통이 서버를 멈출 수 있었다(2026-12-03 보안 점검 — worstcase.test.ts 가 잰다).
+ */
+export const MAX_SENTENCE_CHARS = 400
+export const MAX_SENTENCE_WORDS = 80
+const CLAUSE_END = /[,，、;；:：]$/
+
+/** 너무 긴 낱말 줄을 어디서 끊을지: 뒤쪽 절반에서 쉼표로 끝나는 낱말 뒤 → 가장 길게 쉰 곳(0.25초 넘게) → 맨 끝 */
+function softBreak(words: Word[]): number {
+  const half = Math.floor(words.length / 2)
+  for (let k = words.length - 1; k >= half; k--) if (CLAUSE_END.test(words[k].text)) return k + 1
+  let best = words.length
+  let widest = 0.25
+  for (let k = half; k < words.length - 1; k++) {
+    const gap = words[k + 1].start - words[k].end
+    if (gap > widest) {
+      widest = gap
+      best = k + 1
+    }
+  }
+  return best
+}
+
+const joinedLength = (words: Word[]) => words.reduce((sum, word, i) => sum + word.text.length + (i < words.length - 1 && !word.joinNext ? 1 : 0), 0)
 
 export function splitSentences(words: Word[]): Sentence[] {
   const sentences: Sentence[] = []
   let current: Word[] = []
+  let chars = 0
+  const push = (part: Word[]) => {
+    if (part.length === 0) return
+    sentences.push({ words: part, text: joinWords(part), start: part[0].start, end: part[part.length - 1].end })
+  }
   const flush = () => {
-    if (current.length === 0) return
-    sentences.push({
-      words: current,
-      text: joinWords(current),
-      start: current[0].start,
-      end: current[current.length - 1].end,
-    })
+    push(current)
     current = []
+    chars = 0
   }
   words.forEach((word, i) => {
+    const glue = () => (current.length > 0 && !current[current.length - 1].joinNext ? 1 : 0)
+    // 이 낱말을 넣으면 한도를 넘는 동안 앞을 끊어 낸다(끊을 때마다 한 낱말 이상 줄어든다)
+    while (current.length > 0 && (current.length >= MAX_SENTENCE_WORDS || chars + glue() + word.text.length > MAX_SENTENCE_CHARS)) {
+      const cut = softBreak(current)
+      const rest = current.slice(cut)
+      push(current.slice(0, cut))
+      current = rest
+      chars = joinedLength(rest)
+    }
+    chars += glue() + word.text.length
     current.push(word)
     const next = words[i + 1]
     if (SENTENCE_END.test(word.text) || word.lineEnd || (next && next.start - word.end > GAP_SECONDS)) flush()
@@ -76,7 +113,7 @@ function koRole(before: string): string {
 }
 
 function koIntro(text: string): Intro | null {
-  const sentence = text.replace(/[.!?~]+\s*$/, '').trim()
+  const sentence = stripSentenceEnd(text, '.!?~').trim()
   const greeted = KO_GREETING.test(sentence)
   const body = sentence.replace(KO_GREETING, '')
   const self = KO_SELF.test(body)
@@ -113,7 +150,7 @@ function jaRole(before: string): string {
 }
 
 function jaIntro(text: string): Intro | null {
-  const sentence = text.replace(/[。！!？?]+\s*$/, '').trim()
+  const sentence = stripSentenceEnd(text, '。！!？?').trim()
   const body = sentence.replace(JA_GREETING, '')
   const self = JA_SELF.test(body)
   const rest = body.replace(JA_SELF, '')
@@ -142,7 +179,7 @@ const LIST_MARKERS: RegExp[] = [
 
 function stripMarker(text: string): string | null {
   for (const marker of LIST_MARKERS) {
-    if (marker.test(text)) return text.replace(marker, '').replace(/[.!?。！？]+$/, '').trim()
+    if (marker.test(text)) return stripSentenceEnd(text.replace(marker, ''), '.!?。！？').trim()
   }
   return null
 }
@@ -161,8 +198,7 @@ const SAYING_KO = /^(.{4,60}?)(?:이라는|라는)\s*(?:말|속담|명언|격언
 const SAYING_JA = /^(.{4,60}?)という(?:言葉|ことわざ|名言)があります/
 
 const unquote = (text: string) =>
-  text
-    .replace(/[.!?。！？]+\s*$/, '')
+  stripSentenceEnd(text, '.!?。！？')
     .replace(/^["“「『]\s*/, '')
     .replace(/\s*["”」』]$/, '')
     .trim()
@@ -240,8 +276,18 @@ export function direct(words: Word[]): Graphic[] {
 
   graphics.push({ id: id(), kind: 'captions', start: words[0].start, end: last, words })
 
+  // 빈칸 없이 터무니없이 긴 글자 덩어리(낱말 하나가 한도를 넘는 것)는 말이 아니다 — 그 「문장」에서는 그래픽을 찾지 않는다(자막에는 그대로 나온다)
+  const unreadable = new Set<number>()
+  sentences.forEach((sentence, i) => {
+    if (sentence.text.length > MAX_SENTENCE_CHARS) {
+      unreadable.add(i)
+      used.add(i)
+    }
+  })
+
   const introAt = new Set<number>()
   sentences.forEach((sentence, i) => {
+    if (unreadable.has(i)) return
     const intro = findIntro(sentence.text)
     if (intro) {
       graphics.push({ id: id(), kind: 'lowerThird', start: sentence.start, end: Math.min(last, Math.max(sentence.end, sentence.start + 3.6)), ...intro })
@@ -254,7 +300,7 @@ export function direct(words: Word[]): Graphic[] {
   for (let i = 0; i < sentences.length; i++) {
     const items: { text: string; at: number }[] = []
     let j = i
-    while (j < sentences.length) {
+    while (j < sentences.length && !unreadable.has(j)) {
       const item = stripMarker(sentences[j].text)
       if (item === null) break
       items.push({ text: fitText(joinJapanese(item), widthLimit(item, 56, 28)), at: sentences[j].start })

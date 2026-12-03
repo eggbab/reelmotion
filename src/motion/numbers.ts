@@ -62,6 +62,9 @@ const CJK = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Kataka
 
 const toNumber = (digits: string) => Number(digits.replace(/,/g, ''))
 
+/** 숫자 앞에서 보는 글자 수: 앞 낱말(막대 이름표)과 「3월 15일」「6시 30분」의 앞쪽을 알아보는 데 쓴다 */
+const HEAD_WINDOW = 48
+
 /** 큰 단위가 이어진 수를 읽는다: 12만 9천 → 129,000 (만 단위로 12.9), 3억 5천만 → 3.5억, 1億2000万 → 1.2億 */
 function readBig(n: number, tail: string): { total: number; unit: string; used: number } | null {
   const head = tail.match(/^(조|억|천만|만|천|兆|億|千万|万|千)/)
@@ -194,7 +197,9 @@ export function findNumbers(text: string): FoundNumber[] {
 
     // 숫자가 시작하는 곳(돈 기호가 있으면 기호부터). 정규식은 앞의 빈칸 하나까지 물기 때문에 따로 센다.
     const at = currency ? index : digitsAt
-    const headText = text.slice(0, at)
+    // 숫자 바로 앞의 글만 본다(HEAD_WINDOW 글자). 글 전체를 숫자마다 다시 훑으면 숫자가 많은 긴 글에서 글자 수의 제곱만큼 걸린다
+    // — 「1111…(4,000자)가2일2일2일…」 한 통이 서버를 6초 멈췄다(2026-12-03 보안 점검).
+    const headText = text.slice(Math.max(0, at - HEAD_WINDOW), at)
     const looksLikeYear = !prefix && (suffix === '' || suffix === '년' || suffix === '年') && /^(19|20)\d{2}$/.test(digits)
     // 3월 15일, 6시 30분, 3月10日, 6時30分 — 날짜와 시각
     const dateOrTime = (suffix === '일' && /\d+월\s*$/.test(headText)) || (suffix === '분' && /\d+시\s*$/.test(headText)) || (suffix === '日' && /\d+月$/.test(headText)) || (suffix === '分' && /\d+時$/.test(headText))

@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
-import { DRAFTS_PER_MINUTE, DRAFTS_PER_VISITOR, DRAFT_DAYS, MAX_DRAFTS, openDraftStore } from './connect'
+import { DRAFTS_PER_MINUTE, DRAFTS_PER_VISITOR, DRAFT_DAYS, MAX_DRAFTS, PLANS_PER_VISITOR, PLAN_BUDGET_MS, REQUESTS_PER_VISITOR, createConnector, openDraftStore, withDeadline } from './connect'
 import { openDb } from './db'
 
 const ORIGIN = 'https://reelmotion.test'
@@ -28,7 +28,7 @@ function setup() {
       new StreamableHTTPClientTransport(new URL(`${ORIGIN}/api/mcp`), {
         fetch: async (url, init) => {
           const headers = new Headers(init?.headers)
-          if (visitor) headers.set('x-forwarded-for', visitor)
+          if (visitor) headers.set('x-real-ip', visitor)
           return app.request(String(url), { ...init, headers })
         },
       }),
@@ -191,5 +191,123 @@ describe('커넥터(MCP 서버)', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'plan_motion_graphics', arguments: { script: 'a'.repeat(200_000) } } }),
     })
     expect(big.status).toBe(413)
+  })
+})
+
+/** 커넥터만 따로 세워 날 요청(JSON-RPC)을 보낸다 — 계획 계산과 시계를 바꿔 끼울 수 있다 */
+function bare(options: Partial<Parameters<typeof createConnector>[0]> = {}) {
+  let now = Date.UTC(2026, 11, 3, 3)
+  const connector = createConnector({ db: openDraftStore(':memory:'), now: () => now, siteOrigin: ORIGIN, ...options })
+  const post = (body: unknown, visitor = '203.0.113.7') => connector.handle(new Request(`${ORIGIN}/api/mcp`, { method: 'POST', headers: MCP_HEADERS, body: typeof body === 'string' ? body : JSON.stringify(body) }), visitor)
+  const tool = async (name: string, args: Record<string, unknown>, visitor?: string) => {
+    const response = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, visitor)
+    return { status: response.status, result: ((await response.json()) as { result?: ToolResult }).result }
+  }
+  return { post, tool, advance: (ms: number) => (now += ms) }
+}
+
+describe('커넥터 — 서버를 붙잡지 못하게(2026-12-03 보안 점검)', () => {
+  it('점검에서 서버를 20초 멈춘 글도 금방 답한다', async () => {
+    const { tool } = bare()
+    const started = performance.now()
+    const { result } = await tool('plan_motion_graphics', { script: `가 ${'1 '.repeat(999)}${'~'.repeat(3999)}x` })
+    expect(result?.isError).toBeFalsy()
+    expect(performance.now() - started).toBeLessThan(1500)
+  })
+
+  it('여러 요청을 한 통에 묶은 것(배열)은 받지 않는다', async () => {
+    const { post } = bare()
+    const one = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'plan_motion_graphics', arguments: { script: EN } } }
+    const response = await post([one, { ...one, id: 2 }])
+    expect(response.status).toBe(400)
+    expect(JSON.stringify(await response.json())).toMatch(/batch requests are not supported/i)
+  })
+
+  it('JSON 이 아닌 본문은 400', async () => {
+    const response = await bare().post('{not json')
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as { error: { code: number } }).error.code).toBe(-32700)
+  })
+
+  it('계획 계산은 부르는 곳마다 1분에 정한 번까지 — 다른 곳은 그대로, 1분 뒤 다시', async () => {
+    const { tool, advance } = bare()
+    for (let i = 0; i < PLANS_PER_VISITOR; i++) expect((await tool('plan_motion_graphics', { script: EN })).result?.isError, `계획 ${i + 1}`).toBeFalsy()
+    const over = (await tool('plan_motion_graphics', { script: EN })).result
+    expect(over?.isError).toBe(true)
+    expect(over?.content[0].text).toMatch(/try again in a minute/i)
+    expect((await tool('plan_motion_graphics', { script: EN }, '203.0.113.8')).result?.isError).toBeFalsy()
+    // 계획을 못 내는 동안에도 링크는 만든다(계산하지 않는다)
+    expect((await tool('open_in_editor', { script: EN })).result?.isError).toBeFalsy()
+    advance(61_000)
+    expect((await tool('plan_motion_graphics', { script: EN })).result?.isError).toBeFalsy()
+  })
+
+  it('요청은 부르는 곳마다 1분에 정한 수까지(넘으면 429)', async () => {
+    const { post, advance } = bare()
+    const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+    for (let i = 0; i < REQUESTS_PER_VISITOR; i++) expect((await post(list)).status).toBe(200)
+    const over = await post(list)
+    expect(over.status).toBe(429)
+    expect(over.headers.get('retry-after')).toBe('60')
+    expect((await post(list, '203.0.113.8')).status).toBe(200)
+    advance(61_000)
+    expect((await post(list)).status).toBe(200)
+  })
+
+  it('계획 계산이 한도 시간을 넘기면 그만두고 알린다 — 그곳은 1분 동안 계획을 못 내고, 서버는 계속 답한다', async () => {
+    const spin = (() => {
+      for (;;) /* 끝나지 않는 계산 */;
+    }) as never
+    const { tool, advance } = bare({ plan: spin, deadlineMs: 50 })
+    const started = performance.now()
+    const slow = (await tool('plan_motion_graphics', { script: EN })).result
+    expect(performance.now() - started).toBeLessThan(1000)
+    expect(slow?.isError).toBe(true)
+    expect(slow?.content[0].text).toMatch(/took too long/i)
+    // 같은 곳은 바로 다시 시키지 못한다(계산을 시작하지 않는다)
+    const again = performance.now()
+    expect((await tool('plan_motion_graphics', { script: EN })).result?.content[0].text).toMatch(/try again in a minute/i)
+    expect(performance.now() - again).toBeLessThan(40)
+    expect((await tool('list_styles', {})).result?.isError).toBeFalsy()
+    advance(61_000)
+    expect((await tool('plan_motion_graphics', { script: EN })).result?.content[0].text).toMatch(/took too long/i)
+  })
+
+  it('계획 계산에 쓰는 시간은 모두 합쳐 1분에 정한 만큼까지', async () => {
+    // 계산 한 번에 1초가 걸린 것으로 재는 시계
+    let clock = 0
+    const { tool, advance } = bare({ timer: () => (clock += 1000) })
+    const visitors = ['203.0.113.1', '203.0.113.2', '203.0.113.3', '203.0.113.4']
+    const allowed = Math.ceil(PLAN_BUDGET_MS / 1000)
+    let ok = 0
+    for (let i = 0; i < allowed + 2; i++) if (!(await tool('plan_motion_graphics', { script: EN }, visitors[i % 4])).result?.isError) ok++
+    expect(ok).toBe(allowed)
+    advance(61_000)
+    expect((await tool('plan_motion_graphics', { script: EN }, visitors[0])).result?.isError).toBeFalsy()
+  })
+
+  it('링크 만들기는 계획을 계산하지 않는다', async () => {
+    const { tool } = bare({
+      plan: () => {
+        throw new Error('open_in_editor must not plan')
+      },
+    })
+    const made = (await tool('open_in_editor', { script: EN })).result
+    expect(made?.isError).toBeFalsy()
+    expect(String(made?.structuredContent?.url)).toContain('/app?draft=d_')
+    expect((await tool('open_in_editor', { script: '   ' })).result?.content[0].text).toMatch(/script is empty/i)
+  })
+
+  it('시간 제한: 넘기면 null, 안 넘기면 값, 오류는 그대로 던진다 — 정규식 한가운데서도 멈춘다', () => {
+    expect(withDeadline(() => 42, 100)).toBe(42)
+    expect(() =>
+      withDeadline(() => {
+        throw new Error('boom')
+      }, 100),
+    ).toThrow('boom')
+    const started = performance.now()
+    expect(withDeadline(() => `${'~'.repeat(200_000)}x`.replace(/[.!?~]+\s*$/, ''), 60)).toBeNull()
+    expect(performance.now() - started).toBeLessThan(1000)
+    expect(withDeadline(() => 'after', 100)).toBe('after')
   })
 })

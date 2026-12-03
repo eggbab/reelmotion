@@ -29,20 +29,22 @@ let segmenter: Intl.Segmenter | null = null
  */
 function splitJapanese(piece: string, offset: number): { text: string; start: number; end: number }[] {
   segmenter ??= new Intl.Segmenter('ja', { granularity: 'word' })
-  const out: { text: string; start: number; end: number }[] = []
+  // 낱말은 원문의 [start, end) 로만 들고 있다가 끝에 한 번 잘라 낸다. 붙일 때마다 글을 이어 붙이고 그 끝을 정규식으로 보면,
+  // 히라가나만 길게 이어진 글에서 글자 수의 제곱만큼 걸린다(80만 자에 2분 — 2026-12-03).
+  const out: { start: number; end: number; closed: boolean }[] = []
   for (const part of segmenter.segment(piece)) {
     const start = offset + part.index
     const end = start + part.segment.length
     const prev = out[out.length - 1]
-    const glue = prev && !JA_SENTENCE_END.test(prev.text) && (!part.isWordLike || SMALL_HIRAGANA.test(part.segment))
+    const glue = prev && !prev.closed && (!part.isWordLike || SMALL_HIRAGANA.test(part.segment))
     if (glue || (prev && !part.isWordLike)) {
-      prev.text += part.segment
       prev.end = end
+      prev.closed = JA_SENTENCE_END.test(part.segment)
     } else if (part.segment.trim()) {
-      out.push({ text: part.segment, start, end })
+      out.push({ start, end, closed: JA_SENTENCE_END.test(part.segment) })
     }
   }
-  return out
+  return out.map(({ start, end }) => ({ text: piece.slice(start - offset, end - offset), start, end }))
 }
 
 /** 대본을 낱말로 나누고 원문 위치를 함께 돌려준다. 줄의 마지막 낱말에는 lineEnd 를 남긴다. */

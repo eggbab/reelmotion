@@ -26,7 +26,7 @@ function setup(answer: string | Error) {
   const db = openDb(':memory:')
   const app = createApp({ db, google: null, config: { siteOrigin: ORIGIN, secureCookies: true, devLogin: false }, assist: model })
   const ask = (body: unknown, ip = '203.0.113.5') =>
-    app.request('/api/assist/highlights', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) })
+    app.request('/api/assist/highlights', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-real-ip': ip }, body: JSON.stringify(body) })
   return { db, app, ask, seen }
 }
 

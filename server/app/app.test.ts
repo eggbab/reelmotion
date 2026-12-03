@@ -1,23 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import type { SavedProject } from '../../src/editor/projects'
-import { createApp, effectivePlan } from './app'
+import { LOGIN_STARTS_PER_VISITOR, createApp, effectivePlan } from './app'
 import type { AppConfig } from './app'
 import { openDb } from './db'
 import type { UserRow } from './db'
 import { LoginError } from './google'
 import type { GoogleClaims, GoogleClient } from './google'
+import { LOGIN_WINDOW, MAX_LOGIN_STATES, MAX_SESSION_DAYS } from './sessions'
 
 const ORIGIN = 'https://reelmotion.test'
 const config: AppConfig = { siteOrigin: ORIGIN, secureCookies: true, devLogin: false }
+// https 에서 쓰는 쿠키 이름(sessions.ts)
+const SESSION_COOKIE = '__Host-rm_session'
+const LOGIN_COOKIE = '__Host-rm_login'
+/** 응답이 준 쿠키 하나(「이름=값」). 지우는 쿠키(값이 빈 것)는 없는 것으로 본다. */
+const cookieOf = (response: Response, name: string) => {
+  const found = response.headers.getSetCookie().find((item) => item.startsWith(`${name}=`))?.split(';')[0]
+  return found && found !== `${name}=` ? found : null
+}
 
 function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: boolean } = {}) {
   const db = openDb(':memory:')
   let now = 1_800_000_000_000
+  let current: GoogleClaims = options.claims ?? { sub: 'g-1', email: 'mina@example.com', name: 'Mina' }
   const google: GoogleClient = {
     authUrl: ({ state }) => `https://accounts.example/auth?state=${state}`,
     signIn: async (code) => {
       if (code !== 'good') throw new LoginError('bad code')
-      return options.claims ?? { sub: 'g-1', email: 'mina@example.com', name: 'Mina' }
+      return current
     },
   }
   const app = createApp({ db, google: options.google === false ? null : google, config: { ...config, devLogin: options.devLogin ?? false }, now: () => now })
@@ -27,15 +37,19 @@ function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: bo
     if (init.method && init.method !== 'GET' && !headers.has('origin')) headers.set('origin', ORIGIN)
     return app.request(path, { ...init, headers })
   }
-  /** 구글 로그인을 끝까지 하고 쿠키를 돌려준다. */
-  const login = async (next = '/ko/app') => {
+  /** 구글 로그인을 시작한다: 구글로 가는 주소의 state 와, 이 브라우저가 받은 로그인 쿠키 */
+  const begin = async (next = '/ko/app') => {
     const start = await request(`/api/auth/google?next=${encodeURIComponent(next)}`)
-    const state = new URL(start.headers.get('location')!).searchParams.get('state')!
-    const back = await request(`/api/auth/google/callback?state=${state}&code=good`)
-    const cookie = back.headers.get('set-cookie')!.split(';')[0]
+    return { start, state: new URL(start.headers.get('location')!).searchParams.get('state')!, started: cookieOf(start, LOGIN_COOKIE)! }
+  }
+  /** 구글 로그인을 끝까지 하고 쿠키를 돌려준다. */
+  const login = async (next = '/ko/app', code = 'good') => {
+    const { state, started } = await begin(next)
+    const back = await request(`/api/auth/google/callback?state=${state}&code=${code}`, { cookie: started })
+    const cookie = cookieOf(back, SESSION_COOKIE) ?? ''
     return { cookie, back }
   }
-  return { db, app, request, login, advance: (ms: number) => (now += ms) }
+  return { db, app, request, begin, login, advance: (ms: number) => (now += ms), claims: (next: GoogleClaims) => (current = next) }
 }
 
 const project = (id: string, updatedAt: number, name = 'Talk'): SavedProject => ({
@@ -76,29 +90,157 @@ describe('로그인', () => {
     const { cookie, back } = await login('/ko/app?project=p1')
     expect(back.status).toBe(302)
     expect(back.headers.get('location')).toBe('/ko/app?project=p1')
-    const setCookie = back.headers.get('set-cookie')!
+    const setCookie = back.headers.getSetCookie().find((item) => item.startsWith(`${SESSION_COOKIE}=`))!
     expect(setCookie).toMatch(/HttpOnly/)
     expect(setCookie).toMatch(/Secure/)
     expect(setCookie).toMatch(/SameSite=Lax/)
+    expect(setCookie).toMatch(/Path=\//)
+    expect(setCookie).not.toMatch(/Domain=/i)
     const me = (await (await request('/api/me', { cookie })).json()) as { user: { email: string; plan: string } }
     expect(me.user).toMatchObject({ email: 'mina@example.com', plan: 'free' })
   })
 
   it('state 가 틀리거나 다시 쓰이거나 10분이 지나면 실패, 취소는 취소로', async () => {
-    const { request, advance } = setup()
-    const failed = await request('/api/auth/google/callback?state=nope&code=good')
+    const { request, begin, advance } = setup()
+    const failed = await request('/api/auth/google/callback?state=nope&code=good', { cookie: `${LOGIN_COOKIE}=nope` })
     expect(failed.headers.get('location')).toBe('/account?login=failed')
 
-    const start = await request('/api/auth/google?next=/ja/app')
-    const state = new URL(start.headers.get('location')!).searchParams.get('state')!
-    const cancelled = await request(`/api/auth/google/callback?state=${state}&error=access_denied`)
+    const { state, started } = await begin('/ja/app')
+    const cancelled = await request(`/api/auth/google/callback?state=${state}&error=access_denied`, { cookie: started })
     expect(cancelled.headers.get('location')).toBe('/ja/account?login=cancelled')
-    expect((await request(`/api/auth/google/callback?state=${state}&code=good`)).headers.get('location')).toBe('/account?login=failed')
+    expect((await request(`/api/auth/google/callback?state=${state}&code=good`, { cookie: started })).headers.get('location')).toBe('/account?login=failed')
 
-    const late = await request('/api/auth/google?next=/ko/app')
-    const lateState = new URL(late.headers.get('location')!).searchParams.get('state')!
+    const late = await begin('/ko/app')
     advance(11 * 60 * 1000)
-    expect((await request(`/api/auth/google/callback?state=${lateState}&code=good`)).headers.get('location')).toBe('/ko/account?login=failed')
+    expect((await request(`/api/auth/google/callback?state=${late.state}&code=good`, { cookie: late.started })).headers.get('location')).toBe('/ko/account?login=failed')
+  })
+
+  it('로그인을 시작한 브라우저만 끝낼 수 있다 — 남이 시작한 로그인의 「돌아오는 주소」를 열어도 그 사람 계정에 로그인되지 않는다', async () => {
+    const { db, request, begin } = setup()
+    // 공격자가 자기 브라우저에서 로그인을 시작해 구글에서 돌아오는 주소(state·code)를 얻었다
+    const attacker = await begin('/ko/app')
+    const url = `/api/auth/google/callback?state=${attacker.state}&code=good`
+    // 피해자가 그 주소를 연다: 로그인 쿠키가 없거나(로그인을 시작한 적이 없다)…
+    const none = await request(url)
+    expect(none.headers.get('location')).toBe('/account?login=failed')
+    expect(cookieOf(none, SESSION_COOKIE)).toBeNull()
+    // …자기가 시작한 다른 로그인의 쿠키를 가지고 있다
+    const victim = await begin('/ko/app')
+    const other = await request(url, { cookie: victim.started })
+    expect(other.headers.get('location')).toBe('/account?login=failed')
+    expect(cookieOf(other, SESSION_COOKIE)).toBeNull()
+    expect(db.prepare('select count(*) as n from users').get()).toEqual({ n: 0 })
+    expect(db.prepare('select count(*) as n from sessions').get()).toEqual({ n: 0 })
+    // 남의 주소를 열었다고 그 사람의 로그인이 깨지지는 않는다: 시작한 브라우저는 그대로 끝낸다
+    const mine = await request(url, { cookie: attacker.started })
+    expect(mine.headers.get('location')).toBe('/ko/app')
+    expect(cookieOf(mine, SESSION_COOKIE)).not.toBeNull()
+  })
+
+  it('로그인 쿠키: 10분·HttpOnly·Secure·SameSite=Lax, 이름은 __Host- 로 시작하고 돌아오면 지운다', async () => {
+    const { request, begin } = setup()
+    const { start, state, started } = await begin()
+    const set = start.headers.getSetCookie().find((item) => item.startsWith(`${LOGIN_COOKIE}=`))!
+    expect(started).toBe(`${LOGIN_COOKIE}=${state}`)
+    expect(set).toMatch(/Max-Age=600/)
+    expect(set).toMatch(/HttpOnly/)
+    expect(set).toMatch(/Secure/)
+    expect(set).toMatch(/SameSite=Lax/)
+    expect(set).toMatch(/Path=\//)
+    expect(set).not.toMatch(/Domain=/i)
+    const back = await request(`/api/auth/google/callback?state=${state}&code=good`, { cookie: started })
+    expect(back.headers.getSetCookie().find((item) => item.startsWith(`${LOGIN_COOKIE}=`))).toMatch(/Max-Age=0/)
+  })
+
+  it('http(로컬 시험)에서는 쿠키 이름에 __Host- 를 붙이지 않는다 — 브라우저가 받지 않기 때문', async () => {
+    const app = createApp({ db: openDb(':memory:'), google: { authUrl: ({ state }) => `https://g/auth?state=${state}`, signIn: async () => ({ sub: 'g-1', email: 'a@example.com', name: 'A' }) }, config: { ...config, secureCookies: false } })
+    const start = await app.request('/api/auth/google?next=/app')
+    const started = start.headers.getSetCookie()[0]
+    expect(started).toMatch(/^rm_login=/)
+    expect(started).not.toMatch(/Secure/)
+    const state = new URL(start.headers.get('location')!).searchParams.get('state')!
+    const back = await app.request(`/api/auth/google/callback?state=${state}&code=x`, { headers: { cookie: started.split(';')[0] } })
+    expect(back.headers.getSetCookie().some((item) => item.startsWith('rm_session='))).toBe(true)
+  })
+
+  it(`로그인 시작은 한 곳에서 10분에 ${LOGIN_STARTS_PER_VISITOR}번까지 — 넘으면 저장소에 쓰지 않고 돌려보낸다`, async () => {
+    const { db, request, advance } = setup()
+    const from = (ip: string) => request('/api/auth/google?next=/ko/app', { headers: { 'x-real-ip': ip } })
+    for (let i = 0; i < LOGIN_STARTS_PER_VISITOR; i++) expect((await from('203.0.113.9')).headers.get('location')).toMatch(/^https:\/\/accounts\.example/)
+    const blocked = await from('203.0.113.9')
+    expect(blocked.headers.get('location')).toBe('/ko/account?login=too_many')
+    expect(blocked.headers.getSetCookie()).toEqual([])
+    expect(db.prepare('select count(*) as n from oauth_states').get()).toEqual({ n: LOGIN_STARTS_PER_VISITOR })
+    // 다른 곳은 그대로, 10분이 지나면 다시
+    expect((await from('198.51.100.7')).headers.get('location')).toMatch(/^https:\/\/accounts\.example/)
+    advance(LOGIN_WINDOW + 1)
+    expect((await from('203.0.113.9')).headers.get('location')).toMatch(/^https:\/\/accounts\.example/)
+    // 10분이 지난 시작 기록은 새로 시작할 때 지운다(한 시간마다의 청소를 기다리지 않는다)
+    expect(db.prepare('select count(*) as n from oauth_states').get()).toEqual({ n: 1 })
+  })
+
+  it(`시작만 하고 끝내지 않은 로그인이 쌓여도 ${MAX_LOGIN_STATES}줄까지만 둔다(가장 오래된 것부터 지운다)`, async () => {
+    const { db, request } = setup()
+    const insert = db.prepare('insert into oauth_states (state, nonce, verifier, next, created_at) values (?, ?, ?, ?, ?)')
+    for (let i = 0; i < MAX_LOGIN_STATES + 50; i++) insert.run(`s${i}`, 'n', 'v', '/app', 1_800_000_000_000 - 1000 + i)
+    await request('/api/auth/google?next=/ko/app', { headers: { 'x-real-ip': '203.0.113.9' } })
+    expect(db.prepare('select count(*) as n from oauth_states').get()).toEqual({ n: MAX_LOGIN_STATES })
+    // 가장 오래된 것이 지워졌다
+    expect(db.prepare("select count(*) as n from oauth_states where state = 's0'").get()).toEqual({ n: 0 })
+  })
+
+  it(`로그인은 쓰는 동안 이어지지만, 처음 로그인한 때부터 ${MAX_SESSION_DAYS}일이 지나면 끝난다`, async () => {
+    const { request, login, advance } = setup()
+    const { cookie } = await login()
+    const DAY = 24 * 60 * 60 * 1000
+    const user = async () => ((await (await request('/api/me', { cookie })).json()) as { user: unknown }).user
+    // 20일마다 들어오면 30일 기한이 계속 늘어난다
+    for (let day = 20; day < MAX_SESSION_DAYS; day += 20) {
+      advance(20 * DAY)
+      expect(await user(), `${day}일째`).not.toBeNull()
+    }
+    advance(20 * DAY)
+    expect(await user()).toBeNull()
+  })
+
+  it('같은 메일인데 다른 구글 계정이면 로그인시키지 않는다 — 먼저 있던 계정의 작업을 넘겨주지 않는다', async () => {
+    const { db, request, login, claims } = setup()
+    const first = await login()
+    await request('/api/projects/p1', { method: 'PUT', cookie: first.cookie, body: JSON.stringify(project('p1', 10)) })
+    // 같은 메일 주소를 가진 다른 구글 계정(고유번호가 다르다): 회사 도메인의 주인이 바뀌었거나, 지운 주소를 다른 사람이 다시 만든 경우
+    claims({ sub: 'g-other', email: 'mina@example.com', name: 'Someone else' })
+    const second = await login()
+    expect(second.back.headers.get('location')).toBe('/ko/account?login=account_conflict')
+    expect(second.cookie).toBe('')
+    expect(db.prepare('select google_sub, name from users').all()).toEqual([{ google_sub: 'g-1', name: 'Mina' }])
+    expect(db.prepare('select count(*) as n from sessions').get()).toEqual({ n: 1 })
+    // 원래 주인은 그대로 로그인된다
+    claims({ sub: 'g-1', email: 'mina@example.com', name: 'Mina' })
+    expect((await login()).back.headers.get('location')).toBe('/ko/app')
+  })
+
+  it('구글 계정의 메일이 바뀌면 계정의 메일도 따라 바뀐다 — 그 메일을 다른 계정이 쓰고 있으면 옛 메일 그대로(로그인은 된다)', async () => {
+    const { db, request, login, claims } = setup()
+    await login()
+    claims({ sub: 'g-2', email: 'jun@example.com', name: 'Jun' })
+    await login()
+    // 미나가 구글 계정의 메일을 바꿨다
+    claims({ sub: 'g-1', email: 'mina.new@example.com', name: 'Mina' })
+    const moved = await login()
+    expect(((await (await request('/api/me', { cookie: moved.cookie })).json()) as { user: { email: string } }).user.email).toBe('mina.new@example.com')
+    // 준의 구글 계정 메일이 미나가 쓰는 주소로 바뀌었다(드문 일): 준은 로그인되고, 준의 계정에는 옛 메일이 남는다
+    claims({ sub: 'g-2', email: 'mina.new@example.com', name: 'Jun' })
+    const clash = await login()
+    expect(clash.back.headers.get('location')).toBe('/ko/app')
+    expect(((await (await request('/api/me', { cookie: clash.cookie })).json()) as { user: { email: string } }).user.email).toBe('jun@example.com')
+    expect(db.prepare('select count(*) as n from users').get()).toEqual({ n: 2 })
+  })
+
+  it('개발용 로그인으로 만든 계정(구글 고유번호 없음)은 같은 메일의 구글 로그인이 이어받는다', async () => {
+    const { db, request, login } = setup({ devLogin: true })
+    await request('/api/auth/dev', { method: 'POST', body: JSON.stringify({ email: 'mina@example.com', name: 'Dev' }) })
+    expect((await login()).back.headers.get('location')).toBe('/ko/app')
+    expect(db.prepare('select google_sub from users').all()).toEqual([{ google_sub: 'g-1' }])
   })
 
   it('로그아웃하면 세션이 사라진다', async () => {
@@ -173,7 +315,7 @@ describe('작업 저장(영상 제외)', () => {
     })
     const start = await other.request('/api/auth/google?next=/app')
     const state = new URL(start.headers.get('location')!).searchParams.get('state')!
-    const cookie = (await other.request(`/api/auth/google/callback?state=${state}&code=x`)).headers.get('set-cookie')!.split(';')[0]
+    const cookie = cookieOf(await other.request(`/api/auth/google/callback?state=${state}&code=x`, { headers: { cookie: cookieOf(start, LOGIN_COOKIE)! } }), SESSION_COOKIE)!
     expect(((await (await other.request('/api/projects', { headers: { cookie } })).json()) as { projects: unknown[] }).projects).toEqual([])
     expect((await other.request('/api/projects/p1', { headers: { cookie } })).status).toBe(404)
   })
@@ -273,6 +415,16 @@ describe('내 정보 내려받기', () => {
     const data = (await (await request('/api/me/export', { cookie })).json()) as { projects: unknown[]; usage: unknown[] }
     expect(data.projects).toEqual([])
     expect(data.usage).toEqual([])
+  })
+
+  it('다른 사이트가 연 요청에는 파일을 내주지 않는다(우리 화면에서 누르거나 주소를 직접 열 때만)', async () => {
+    const { request, login } = setup()
+    const { cookie } = await login()
+    const from = (site: string) => request('/api/me/export', { cookie, headers: { 'sec-fetch-site': site } })
+    expect((await from('cross-site')).status).toBe(403)
+    expect((await from('same-site')).status).toBe(403)
+    expect((await from('same-origin')).status).toBe(200)
+    expect((await from('none')).status).toBe(200)
   })
 })
 

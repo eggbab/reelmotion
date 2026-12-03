@@ -1990,6 +1990,11 @@
   margin: 8px 0 0;
 }
 
+/* 숫자 칸 아래의 알림(가입을 닫았을 때·방문자 주소가 넘어오지 않을 때): 위 숫자 칸·아래 설정 줄과 같은 틈으로 */
+.admin-stats ~ .account-note {
+  margin: 12px 0 0;
+}
+
 .admin-stats > div {
   display: grid;
   gap: 4px;

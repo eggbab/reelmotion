@@ -83,6 +83,11 @@ function NumbersCard({ copy, lang, data }: Props & { data: AdminOverview }) {
           {copy.signupsPaused}
         </p>
       )}
+      {data.visitors === 'missing' && (
+        <p className="account-note is-error" role="status" data-testid="visitors-missing">
+          {copy.visitorsMissing}
+        </p>
+      )}
       <ul className="admin-settings" aria-label={copy.settings}>
         <li className={settings.enforced ? 'is-on' : undefined}>{settings.enforced ? copy.limitsOn : copy.limitsOff}</li>
         <li className={settings.billing ? 'is-on' : undefined}>{settings.billing ? copy.billingOn : copy.billingOff}</li>
@@ -157,7 +162,7 @@ function PeopleCard({ copy, lang, recent, onChanged }: Props & { recent: AdminUs
       </form>
       {results === null && <p className="account-hint">{copy.recent}</p>}
       {message && (
-        <p className={`account-note${message.error ? ' is-error' : ''}`} role="status">
+        <p className={`account-note${message.error ? ' is-error' : ''}`} role="status" data-testid="plan-result">
           {message.text}
         </p>
       )}

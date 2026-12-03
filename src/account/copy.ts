@@ -14,6 +14,10 @@ export type AccountCopy = {
   /** 가입 남용 막기(server/app/signup.ts): 이 네트워크에서 새 계정을 많이 만들었을 때 · 새 가입을 잠시 닫았을 때 */
   signupLimited: string
   signupPaused: string
+  /** 같은 메일로 이미 다른 구글 계정의 ReelMotion 계정이 있을 때({contact} 자리에 문의하기 링크) · 로그인을 너무 여러 번 시작했을 때 */
+  accountConflict: string
+  accountConflictLink: string
+  tooMany: string
   devTitle: string
   devEmail: string
   devName: string
@@ -71,6 +75,9 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     cancelled: 'You cancelled the login.',
     signupLimited: 'Too many new accounts were created from this network today. Log in with an account you already have, or try again tomorrow.',
     signupPaused: 'New sign-ups are paused for today because so many people joined. Please come back tomorrow. You can still use the editor without logging in.',
+    accountConflict: 'This email address already has a ReelMotion account that was made with a different Google account, so we did not log you in. If that account is yours, please {contact}.',
+    accountConflictLink: 'contact us',
+    tooMany: 'Login was started too many times from this network. Please try again in about 10 minutes.',
     devTitle: 'Test login (development only)',
     devEmail: 'Email',
     devName: 'Name',
@@ -123,6 +130,9 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     cancelled: '로그인을 취소했어요.',
     signupLimited: '오늘 이 네트워크에서 새 계정이 너무 많이 만들어졌어요. 이미 만든 계정으로 로그인하거나 내일 다시 해 주세요.',
     signupPaused: '오늘은 가입한 분이 많아 새 가입을 잠시 닫았어요. 내일 다시 와 주세요. 편집기는 로그인하지 않아도 쓸 수 있어요.',
+    accountConflict: '이 메일 주소로는 다른 구글 계정으로 만든 ReelMotion 계정이 이미 있어서 로그인하지 않았어요. 그 계정이 내 것이라면 {contact}.',
+    accountConflictLink: '문의하기로 알려 주세요',
+    tooMany: '이 네트워크에서 로그인을 너무 여러 번 시작했어요. 10분쯤 뒤에 다시 해 주세요.',
     devTitle: '시험용 로그인(개발 전용)',
     devEmail: '메일',
     devName: '이름',
@@ -175,6 +185,9 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     cancelled: 'ログインをキャンセルしました。',
     signupLimited: '今日はこのネットワークから新しいアカウントが多く作られました。作成済みのアカウントでログインするか、明日もう一度お試しください。',
     signupPaused: '今日は登録が多いため、新規登録を一時的に止めています。明日またお越しください。エディターはログインしなくても使えます。',
+    accountConflict: 'このメールアドレスには、別の Google アカウントで作った ReelMotion アカウントがすでにあるため、ログインしませんでした。そのアカウントがご自分のものなら、{contact}。',
+    accountConflictLink: 'お問い合わせからご連絡ください',
+    tooMany: 'このネットワークからログインを何度も開始しました。10分ほどたってからもう一度お試しください。',
     devTitle: 'テスト用ログイン(開発専用)',
     devEmail: 'メール',
     devName: '名前',

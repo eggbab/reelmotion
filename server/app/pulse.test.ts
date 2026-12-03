@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
 import { openDb } from './db'
-import { ERROR_DAYS, MAX_ERROR_GROUPS, agentOf, createPulse, dayKey } from './pulse'
+import { ERROR_DAYS, MAX_ERROR_GROUPS, NEW_ERROR_GROUPS_PER_HOUR, agentOf, createPulse, dayKey } from './pulse'
 
 const ORIGIN = 'https://reelmotion.test'
 const CHROME_WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
@@ -60,7 +60,7 @@ describe('쓰임 숫자(/api/pulse)', () => {
     const { db, send } = setup()
     expect((await send('/api/pulse', { event: 'editor_open' })).status).toBe(204)
     expect((await send('/api/pulse', { event: 'editor_open' })).status).toBe(204)
-    expect((await send('/api/pulse', { event: 'export_done' }, { 'user-agent': SAFARI_IOS, 'x-forwarded-for': '203.0.113.5' })).status).toBe(204)
+    expect((await send('/api/pulse', { event: 'export_done' }, { 'user-agent': SAFARI_IOS, 'x-real-ip': '203.0.113.5' })).status).toBe(204)
     expect(db.prepare('select day, event, agent, count from pulse_daily order by event').all()).toEqual([
       { day: '2026-11-15', event: 'editor_open', agent: 'chrome-windows', count: 2 },
       { day: '2026-11-15', event: 'export_done', agent: 'safari-ios', count: 1 },
@@ -79,12 +79,12 @@ describe('쓰임 숫자(/api/pulse)', () => {
     const { send, advance } = setup()
     expect((await send('/api/pulse', { event: 'editor_open' }, { origin: 'https://evil.example' })).status).toBe(403)
     let limited = 0
-    for (let i = 0; i < 130; i++) if ((await send('/api/pulse', { event: 'graphics_made' }, { 'x-forwarded-for': '203.0.113.9' })).status === 429) limited += 1
+    for (let i = 0; i < 130; i++) if ((await send('/api/pulse', { event: 'graphics_made' }, { 'x-real-ip': '203.0.113.9' })).status === 429) limited += 1
     expect(limited).toBe(10)
     // 다른 곳은 그대로, 1분 뒤에는 다시
-    expect((await send('/api/pulse', { event: 'graphics_made' }, { 'x-forwarded-for': '203.0.113.10' })).status).toBe(204)
+    expect((await send('/api/pulse', { event: 'graphics_made' }, { 'x-real-ip': '203.0.113.10' })).status).toBe(204)
     advance(61_000)
-    expect((await send('/api/pulse', { event: 'graphics_made' }, { 'x-forwarded-for': '203.0.113.9' })).status).toBe(204)
+    expect((await send('/api/pulse', { event: 'graphics_made' }, { 'x-real-ip': '203.0.113.9' })).status).toBe(204)
   })
 
   it('관리자만 본다: 최근 7일의 날짜별 횟수(자동 프로그램은 따로), 브라우저별 내보내기', async () => {
@@ -152,18 +152,47 @@ describe('브라우저 오류 모으기(/api/client-error)', () => {
   it('한 곳에서 1분에 10개까지만, 30일이 지난 것은 지우고, 가짓수는 정한 수까지만 둔다', async () => {
     const { db, send, advance, pulse } = setup()
     let limited = 0
-    for (let i = 0; i < 12; i++) if ((await send('/api/client-error', { message: `flood ${i}` }, { 'x-forwarded-for': '203.0.113.7' })).status === 429) limited += 1
+    for (let i = 0; i < 12; i++) if ((await send('/api/client-error', { message: `flood ${i}` }, { 'x-real-ip': '203.0.113.7' })).status === 429) limited += 1
     expect(limited).toBe(2)
     advance((ERROR_DAYS + 1) * DAY)
     await send('/api/client-error', { message: 'fresh' })
     expect((db.prepare('select message from client_errors').all() as { message: string }[]).map((row) => row.message)).toEqual(['fresh'])
     for (let i = 0; i < MAX_ERROR_GROUPS + 5; i++) {
-      advance(1000)
+      advance(61_000)
       pulse.reportError({ message: `kind ${i}`, stack: '', page: '/app', version: '' }, 'chrome-windows')
     }
     expect(db.prepare('select count(*) as n from client_errors').get()).toEqual({ n: MAX_ERROR_GROUPS })
     // 가장 오래된 것부터 빠진다
     expect(db.prepare("select count(*) as n from client_errors where message = 'fresh'").get()).toEqual({ n: 0 })
+  })
+
+  it('쏟아지는 새 오류가 자주 나는 진짜 오류를 밀어내지 못한다 — 가짓수가 넘치면 덜 일어난 것부터 지운다(2026-12-03 보안 점검)', async () => {
+    const { db, advance, pulse } = setup()
+    const real = { message: 'real crash', stack: '', page: '/app', version: '' }
+    for (let i = 0; i < 5; i++) pulse.reportError(real, 'safari-ios')
+    for (let i = 0; i < MAX_ERROR_GROUPS + 50; i++) {
+      advance(61_000)
+      pulse.reportError({ message: `junk ${i}`, stack: '', page: '/app', version: '' }, 'other-other')
+    }
+    expect(db.prepare('select count(*) as n from client_errors').get()).toEqual({ n: MAX_ERROR_GROUPS })
+    expect(db.prepare("select count from client_errors where message = 'real crash'").get()).toEqual({ count: 5 })
+    // 방금 온 새 오류는 남는다(한 번뿐이어도 밀려나지 않는다)
+    expect(db.prepare(`select count(*) as n from client_errors where message = 'junk ${MAX_ERROR_GROUPS + 49}'`).get()).toEqual({ n: 1 })
+    // 관리자 화면은 가짓수 전부를 보여 준다(쏟아진 것 뒤에 진짜 오류가 가려지지 않게)
+    expect(pulse.errors().some((item) => item.message === 'real crash')).toBe(true)
+  })
+
+  it(`새 오류 가짓수는 모두 합쳐 한 시간에 ${NEW_ERROR_GROUPS_PER_HOUR}개까지 — 넘는 동안에도 이미 있는 오류의 횟수는 센다`, async () => {
+    const { db, advance, pulse } = setup()
+    const report = (message: string) => pulse.reportError({ message, stack: '', page: '/app', version: '' }, 'chrome-windows')
+    report('known')
+    for (let i = 0; i < NEW_ERROR_GROUPS_PER_HOUR + 40; i++) report(`flood ${i}`)
+    expect(db.prepare('select count(*) as n from client_errors').get()).toEqual({ n: NEW_ERROR_GROUPS_PER_HOUR })
+    report('known')
+    expect(db.prepare("select count from client_errors where message = 'known'").get()).toEqual({ count: 2 })
+    advance(60 * 60 * 1000 + 1)
+    report('after an hour')
+    expect(db.prepare("select count(*) as n from client_errors where message = 'after an hour'").get()).toEqual({ n: 1 })
   })
 
   it('관리자가 본 뒤 비울 수 있다(관리자만)', async () => {

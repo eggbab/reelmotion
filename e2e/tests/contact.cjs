@@ -83,7 +83,7 @@ const TOKEN = `e2e-${Date.now().toString(36)}`
   await failing.goto(BASE + '/contact', { waitUntil: 'networkidle' })
   await failing.locator('.contact-form textarea').fill('Hello')
   const cases = [
-    [429, 'Too many messages in a short time. Please try again in about 10 minutes.'],
+    [429, 'Too many messages were sent from here. Please try again later, or email us at vmelabs@outlook.com.'],
     [503, 'Messages can’t be sent from here right now. Please email us at vmelabs@outlook.com.'],
     ['abort', 'Your message wasn’t sent. Try again in a moment, or email us at vmelabs@outlook.com.'],
   ]

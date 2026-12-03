@@ -12,7 +12,8 @@ export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: stri
 
 export interface AssistModel {
   ready(): Promise<boolean>
-  complete(messages: ChatMessage[], schema: object): Promise<string>
+  /** signal: 부른 사람이 떠나면 꺼지는 신호 — 꺼지면 AI 에게 맡긴 일도 그만둔다 */
+  complete(messages: ChatMessage[], schema: object, signal?: AbortSignal): Promise<string>
 }
 
 export function createLlamaModel(baseUrl: string, fetchImpl: typeof fetch = fetch): AssistModel {
@@ -25,12 +26,13 @@ export function createLlamaModel(baseUrl: string, fetchImpl: typeof fetch = fetc
         return false
       }
     },
-    async complete(messages, schema) {
+    async complete(messages, schema, signal) {
+      // CPU 로 돌 때를 생각해 넉넉히(그래픽 카드에서는 몇 초). 부른 사람이 떠나면 바로 끊는다 — 아무도 기다리지 않는 답을 3분까지 만들지 않게.
+      const deadline = AbortSignal.timeout(180_000)
       const response = await fetchImpl(`${base}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        // CPU 로 돌 때를 생각해 넉넉히(그래픽 카드에서는 몇 초).
-        signal: AbortSignal.timeout(180_000),
+        signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
         body: JSON.stringify({ messages, temperature: 0.2, max_tokens: 700, response_format: { type: 'json_schema', json_schema: { name: 'edits', schema } } }),
       })
       if (!response.ok) throw new Error(`assist ${response.status}`)
@@ -158,14 +160,26 @@ export function parseReply(content: string, state: AssistState): { reply: string
   return { reply, ops, dropped: Math.max(0, Math.min(total, MAX_OPS) - ops.length) }
 }
 
+/** 방문자 주소를 모를 때(visitor.ts 의 null) 모든 방문자를 한 묶음으로 세는데, 그 묶음의 몫: 한 사람 몫의 이만큼 배 */
+export const SHARED_FACTOR = 20
+/** 기억하는 열쇠 수의 끝. 넘으면 가장 오래전에 처음 온 열쇠부터 잊는다(메모리를 끝없이 쓰지 않게). */
+export const MAX_LIMITER_KEYS = 50_000
+const SWEEP_FLOOR = 10_000
+const SHARED_KEY = '\u0000shared'
+
 /**
- * 남용 막기: 열쇠(계정 또는 IP)마다 시간 창 안의 요청 수. 메모리에만 둔다(저장·기록하지 않음).
+ * 남용 막기: 열쇠(계정 또는 방문자 주소 — visitor.ts)마다 시간 창 안의 요청 수. 메모리에만 둔다(저장·기록하지 않음).
  * 창이 지난 열쇠는 다음 요청을 기다리지 않고 시계로 지운다 — 개인정보처리방침의 「IP 주소는 서버 메모리에 10분까지」(말로 고치기)·
  * 「1분까지」(커넥터)가 요청이 뜸할 때도 맞도록.
+ * - 열쇠가 null(방문자 주소를 모름)이면 모두를 한 묶음으로 세고, 그 묶음은 한 사람 몫의 SHARED_FACTOR 배까지 쓴다:
+ *   한도가 사라지지도, 사이트 전체가 한 사람 몫만 쓰게 되지도 않게.
+ * - 열쇠가 많아지면 전부 훑어 지난 것을 버리는데, 요청마다 하지 않고 열쇠 수가 두 배가 될 때만 한다
+ *   (요청마다 훑으면 주소 수만 곳에서 오는 요청에 서버가 멈춘다 — 2026-12-03 보안 점검). 그래도 maxKeys 를 넘으면 오래된 열쇠부터 잊는다.
  */
-export function createRateLimiter(limit: number, windowMs: number, now: () => number = Date.now) {
+export function createRateLimiter(limit: number, windowMs: number, now: () => number = Date.now, maxKeys: number = MAX_LIMITER_KEYS) {
   const hits = new Map<string, number[]>()
   let timer: ReturnType<typeof setTimeout> | null = null
+  let sweepAt = Math.min(SWEEP_FLOOR, maxKeys)
 
   /** 창이 지난 것을 버리고, 남은 것 가운데 가장 먼저 끝나는 때에 다시 온다 */
   const sweep = () => {
@@ -191,13 +205,27 @@ export function createRateLimiter(limit: number, windowMs: number, now: () => nu
   }
 
   return {
-    hit(key: string): boolean {
+    hit(visitor: string | null): boolean {
+      const key = visitor ?? SHARED_KEY
+      const cap = visitor === null ? limit * SHARED_FACTOR : limit
       const time = now()
       const recent = (hits.get(key) ?? []).filter((at) => at > time - windowMs)
-      const allowed = recent.length < limit
+      const allowed = recent.length < cap
       if (allowed) recent.push(time)
+      // 다시 넣어 맨 뒤로 보낸다: 맨 앞은 가장 오래 조용했던 열쇠
+      hits.delete(key)
       hits.set(key, recent)
-      if (hits.size > 10_000) sweep()
+      if (hits.size > sweepAt) {
+        sweep()
+        if (hits.size > maxKeys) {
+          const keep = Math.floor(maxKeys * 0.9)
+          for (const old of hits.keys()) {
+            if (hits.size <= keep) break
+            hits.delete(old)
+          }
+        }
+        sweepAt = Math.min(maxKeys, Math.max(SWEEP_FLOOR, hits.size * 2))
+      }
       arm(windowMs)
       return allowed
     },

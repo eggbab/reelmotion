@@ -5,7 +5,7 @@ import type { Db } from './db'
 /**
  * 문의하기(/contact): 방문자가 남긴 질문·고장 신고·제안·요금제 문의를 받아 두고 운영자에게 알린다(관리자 화면의 「문의」 칸·알림 메일).
  * 받는 것: 종류, 내용, 답장 받을 메일(적었을 때만), 화면 언어, 어느 쪽에서 왔는지(물음표 뒤 제외). 계정·IP 는 함께 남기지 않는다
- * (남용 막기로 IP 를 메모리에 10분까지 — app.ts). 3년 두고 지운다(전자상거래법의 소비자 불만·분쟁 처리 기록).
+ * (남용 막기로 IP 를 메모리에 24시간까지 — app.ts). 3년 두고 지운다(전자상거래법의 소비자 불만·분쟁 처리 기록).
  * 알림 메일에는 문의 내용과 메일 주소를 넣지 않는다(번호·종류만 — 장애 알림과 같은 원칙, watch.ts). 운영자는 관리자 화면에서 읽고 답한다.
  * 바꾸면 개인정보처리방침(src/site/legal/privacy.ts)도.
  */
@@ -15,9 +15,13 @@ export type { ContactKind }
 /** 보낸 몸체의 크기 한도(글 2,000자가 모두 4바이트 글자여도 들어가게) */
 export const MAX_CONTACT_BYTES = 16_000
 export const KEEP_DAYS = 3 * 365
-/** 한 곳(IP)에서 10분에, 그리고 모두 합쳐 하루에 받는 수 */
+/**
+ * 한 곳(IP)에서 10분에·하루에, 그리고 모두 합쳐 하루에 받는 수.
+ * 한 곳의 하루 몫이 없으면 한 사람이 10분에 5통씩 보내 모두의 하루 몫(200개)을 혼자 채우고, 그날의 다른 문의를 막을 수 있다(2026-12-03 보안 점검).
+ */
 export const CONTACT_PER_VISITOR = 5
 export const CONTACT_WINDOW = 10 * 60 * 1000
+export const CONTACT_PER_VISITOR_DAY = 20
 export const CONTACT_PER_DAY = 200
 /** 알림 메일은 하루(24시간)에 이만큼까지 — 마지막 것에 그렇다고 적는다. 그 뒤 문의도 관리자 화면에는 다 있다. */
 export const CONTACT_MAILS_PER_DAY = 20
@@ -64,9 +68,13 @@ export function createInbox({ db, now }: { db: Db; now: () => number }) {
         .run(now(), message.kind, message.body, message.email, message.lang, message.page)
       return Number(result.lastInsertRowid)
     },
-    /** 최근 것부터 */
-    list(limit = 100): ContactRow[] {
-      return (db.prepare('select * from contact_messages order by created_at desc, id desc limit ?').all(limit) as Row[]).map(toRow)
+    /** 최근 것부터 limit 개. before(문의 번호)를 주면 그보다 먼저 온 것부터 — 관리자 화면의 「이전 문의 더 보기」 */
+    list(limit = 100, before: number | null = null): ContactRow[] {
+      const rows = before === null ? db.prepare('select * from contact_messages order by id desc limit ?').all(limit) : db.prepare('select * from contact_messages where id < ? order by id desc limit ?').all(before, limit)
+      return (rows as Row[]).map(toRow)
+    },
+    total(): number {
+      return (db.prepare('select count(*) as count from contact_messages').get() as { count: number }).count
     },
     /** 답했다고 표시(또는 되돌리기). 없는 번호면 false */
     setDone(id: number, done: boolean): boolean {

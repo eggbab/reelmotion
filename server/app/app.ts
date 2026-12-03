@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -21,20 +21,22 @@ import { createConnector, openDraftStore } from './connect'
 import { accountExport, exportFileName } from './export-data'
 import { HIGHLIGHT_SCHEMA } from '../../src/editor/highlights'
 import { highlightMessages, parseHighlightRequest, parseHighlights } from './highlights'
-import { CONTACT_MAILS_PER_DAY, CONTACT_PER_DAY, CONTACT_PER_VISITOR, CONTACT_WINDOW, MAX_CONTACT_BYTES, contactAlert, createInbox, parseContact } from './inbox'
+import { CONTACT_MAILS_PER_DAY, CONTACT_PER_DAY, CONTACT_PER_VISITOR, CONTACT_PER_VISITOR_DAY, CONTACT_WINDOW, MAX_CONTACT_BYTES, contactAlert, createInbox, parseContact } from './inbox'
 import { ERRORS_PER_MINUTE, MAX_ERROR_BODY, PULSE_PER_MINUTE, agentOf, cleanError, createPulse } from './pulse'
 import { isClientEvent } from '../../src/pulseEvents'
 import type { DraftStore } from './connect'
 import type { Db, UserRow } from './db'
 import { LoginError, pkcePair } from './google'
 import type { GoogleClaims, GoogleClient } from './google'
-import { SESSION_COOKIE, SESSION_DAYS, createSession, deleteSession, newToken, sessionUser } from './sessions'
+import { LOGIN_WINDOW, SESSION_DAYS, createSession, deleteSession, loginCookie, newToken, sessionCookie, sessionUser, sweepLoginStates } from './sessions'
 import { createSignupGate, signupPausedMail } from './signup'
+import { createVisitorWatch, visitorKey } from './visitor'
 import type { Mailer, WatchStatus } from './watch'
 
 /**
  * ReelMotion 앱 서버(/api): 로그인·계정·작업 저장. 받아쓰기(/api/asr)는 따로(server/asr).
  * 쿠키로 사용자를 알아보므로, 바꾸는 요청(POST·PUT·DELETE)은 우리 사이트에서 온 것만 받는다(Origin 확인 + SameSite=Lax).
+ * 파일을 내려받는 주소(내 정보·백업)는 GET 이라 그 확인을 지나가므로, 다른 사이트가 연 요청이면 따로 거절한다(ownNavigation).
  */
 export type AppConfig = {
   /** 사이트 주소(https://도메인). 없으면 요청의 Host 로 같은 사이트인지 본다(개발용). */
@@ -81,7 +83,7 @@ export type AdminDeps = {
   alerts: { email: string | null; mail: boolean; test: (() => Promise<void>) | null }
 }
 
-/** 말로 고치기: 계정(로그인) 또는 IP 마다 10분에 20번, 동시에 기다리는 요청은 3개까지. */
+/** 말로 고치기: 계정(로그인) 또는 IP 마다 10분에 20번, 동시에 기다리는 요청은 3개까지 — 그 가운데 한 사람(계정·IP) 것은 하나만. */
 export const ASSIST_LIMIT = 20
 export const ASSIST_WINDOW = 10 * 60 * 1000
 export const ASSIST_WAITING = 3
@@ -90,7 +92,8 @@ export const MAX_PROJECT_BYTES = 1_000_000
 export const MAX_PROJECTS = 500
 /** 계정 하나가 서버에 두는 작업을 모두 합친 크기. 보통 작업은 수십 KB 라 넉넉하다 — 계정 몇 개로 저장 공간을 채우지 못하게 묶는다. */
 export const MAX_ACCOUNT_BYTES = 100_000_000
-const LOGIN_WINDOW = 10 * 60 * 1000
+/** 구글 로그인 시작: 한 곳(방문자 주소)에서 10분에 이만큼까지. 시작할 때마다 저장소에 한 줄을 쓰기 때문에 묶어 둔다. */
+export const LOGIN_STARTS_PER_VISITOR = 30
 
 export { effectivePlan }
 
@@ -98,9 +101,30 @@ export function publicUser(user: UserRow, now: number) {
   return { id: user.id, email: user.email, name: user.name, plan: effectivePlan(user, now), planUntil: user.plan_until, createdAt: user.created_at }
 }
 
-/** 방문자의 주소(웹 서버가 X-Forwarded-For 로 알려 준다 — deploy/Caddyfile). 남용 막기의 열쇠로만 쓰고 저장·기록하지 않는다. */
-function visitorOf(c: Context): string {
-  return c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+/**
+ * 방문자를 가르는 열쇠(visitor.ts): 웹 서버가 계산해 X-Real-IP 로 넘겨준 주소에서 만든다(방문자가 적어 보낸 X-Forwarded-For 는 보지 않는다).
+ * 남용 막기에만 쓰고 저장·기록하지 않는다. 주소를 모르면 null — 한도는 모든 방문자를 한 묶음으로 센다(createRateLimiter).
+ */
+function visitorOf(c: Context): string | null {
+  return visitorKey(c.req.header('x-real-ip'))
+}
+
+/** 두 글이 같은지(걸린 시간으로 내용을 짐작하지 못하게) */
+function sameText(a: string, b: string): boolean {
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+/**
+ * 파일을 내려받는 GET 주소용: 다른 사이트의 링크·화면이 연 요청이면 false.
+ * 브라우저가 붙이는 Sec-Fetch-Site 를 본다 — 우리 사이트 안에서 눌렀으면 same-origin, 주소창에 직접 쳤으면 none.
+ * 이 머리글이 없는(아주 오래된) 브라우저는 그대로 둔다: 쿠키가 SameSite=Lax 라 다른 사이트는 어차피 화면 이동으로만 부를 수 있고,
+ * 받은 파일은 그 사람의 컴퓨터에만 간다(다른 사이트가 읽지 못한다).
+ */
+function ownNavigation(c: Context): boolean {
+  const site = c.req.header('sec-fetch-site')
+  return site === undefined || site === 'same-origin' || site === 'none'
 }
 
 function sameSite(origin: string, c: Context, config: AppConfig): boolean {
@@ -114,16 +138,30 @@ function sameSite(origin: string, c: Context, config: AppConfig): boolean {
 
 type Claims = GoogleClaims | { email: string; name: string; sub: null }
 
-/** 이 사람의 계정(구글 고유번호가 먼저, 없으면 메일). 없으면 새로 가입하는 사람이다. */
-function findUser(db: Db, claims: Claims): UserRow | undefined {
-  const bySub = claims.sub ? (db.prepare('select * from users where google_sub = ?').get(claims.sub) as UserRow | undefined) : undefined
-  return bySub ?? (db.prepare('select * from users where email = ?').get(claims.email) as UserRow | undefined)
+/**
+ * 이 사람의 계정. 구글 고유번호(sub)로 먼저 찾는다 — 메일은 바뀌거나 다른 사람에게 넘어갈 수 있지만 고유번호는 그 구글 계정에 붙어 있다.
+ * 고유번호로 못 찾으면 메일로 찾되, 그 계정에 아직 고유번호가 없을 때만 잇는다(개발용 로그인으로 만든 계정).
+ * 같은 메일인데 **다른 고유번호**가 이미 붙어 있으면 다른 구글 계정이다(회사 도메인의 주인이 바뀌었거나, 지운 메일 주소를 다른 사람이 다시 만든 경우):
+ * 그 계정의 작업을 넘겨주지 않도록 'conflict' 를 돌려준다 — 로그인시키지 않는다(2026-12-03 보안 점검).
+ * 없으면(undefined) 새로 가입하는 사람이다.
+ */
+function findUser(db: Db, claims: Claims): UserRow | 'conflict' | undefined {
+  if (claims.sub) {
+    const bySub = db.prepare('select * from users where google_sub = ?').get(claims.sub) as UserRow | undefined
+    if (bySub) return bySub
+  }
+  const byEmail = db.prepare('select * from users where email = ?').get(claims.email) as UserRow | undefined
+  if (byEmail && claims.sub && byEmail.google_sub && byEmail.google_sub !== claims.sub) return 'conflict'
+  return byEmail
 }
 
-function upsertUser(db: Db, claims: Claims, now: number): UserRow {
-  const existing = findUser(db, claims)
+/** 로그인한 사람의 계정을 만들거나(없을 때) 이름·메일을 구글 쪽과 맞춘다. findUser 가 'conflict' 면 부르지 않는다. */
+function upsertUser(db: Db, claims: Claims, existing: UserRow | undefined, now: number): UserRow {
   if (existing) {
-    db.prepare('update users set email = ?, name = ?, google_sub = coalesce(?, google_sub) where id = ?').run(claims.email, claims.name || existing.name, claims.sub, existing.id)
+    // 구글 계정의 메일이 바뀌었으면 따라 바꾼다. 그 메일을 다른 계정이 쓰고 있으면 옛 메일 그대로 둔다(로그인이 막히지 않게).
+    const taken = claims.email !== existing.email && db.prepare('select 1 from users where email = ? and id != ?').get(claims.email, existing.id) !== undefined
+    if (taken) console.log('login: the google account changed its email to one another account uses — kept the old email')
+    db.prepare('update users set email = ?, name = ?, google_sub = coalesce(?, google_sub) where id = ?').run(taken ? existing.email : claims.email, claims.name || existing.name, claims.sub, existing.id)
     return db.prepare('select * from users where id = ?').get(existing.id) as UserRow
   }
   const id = randomUUID()
@@ -135,14 +173,19 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   const app = new Hono<Env>().basePath('/api')
   const assistLimiter = createRateLimiter(ASSIST_LIMIT, ASSIST_WINDOW, now)
   let assistWaiting = 0
+  // 쿠키 이름: https 에서는 __Host- 로 시작한다(sessions.ts)
+  const SESSION = sessionCookie(config.secureCookies)
+  const LOGIN = loginCookie(config.secureCookies)
+  // 방문자 주소가 넘어오는지(관리자 화면의 경고 — visitor.ts)
+  const visitorWatch = createVisitorWatch(now)
 
   const startSession = (c: Context, userId: string) => {
-    setCookie(c, SESSION_COOKIE, createSession(db, userId, now()), { httpOnly: true, secure: config.secureCookies, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 24 * 60 * 60 })
+    setCookie(c, SESSION, createSession(db, userId, now()), { httpOnly: true, secure: config.secureCookies, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 24 * 60 * 60 })
   }
   const endSession = (c: Context<Env>) => {
     const token = c.get('token')
     if (token) deleteSession(db, token)
-    deleteCookie(c, SESSION_COOKIE, { path: '/', secure: config.secureCookies })
+    deleteCookie(c, SESSION, { path: '/', secure: config.secureCookies })
   }
 
   app.use('*', async (c, next) => {
@@ -152,7 +195,8 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
       const origin = c.req.header('origin')
       if (!origin || !sameSite(origin, c, config)) return c.json({ error: 'bad_origin' }, 403)
     }
-    const token = getCookie(c, SESSION_COOKIE) ?? null
+    visitorWatch.note(c.req.header('x-real-ip'))
+    const token = getCookie(c, SESSION) ?? null
     c.set('token', token)
     c.set('user', token ? sessionUser(db, token, now()) : null)
     await next()
@@ -249,33 +293,51 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   })
 
   // ── 구글 로그인 ──
+  // 로그인을 시작한 브라우저에 짧은 쿠키(10분)를 주고, 돌아올 때 그 쿠키가 주소의 state 와 같아야 끝낸다.
+  // 이것이 없으면 남이 자기 구글 계정으로 시작한 로그인의 「돌아오는 주소」를 다른 사람에게 열게 해서, 그 사람을 자기 계정에 로그인시킬 수 있다
+  // (그러면 그 사람이 이 브라우저에서 만든 작업이 공격자의 계정으로 올라간다 — 2026-12-03 보안 점검).
+  const loginStarts = createRateLimiter(LOGIN_STARTS_PER_VISITOR, LOGIN_WINDOW, now)
+
   app.get('/auth/google', (c) => {
     if (!google) return c.json({ error: 'login_not_configured' }, 503)
     const next = safeNext(c.req.query('next'))
+    // 시작할 때마다 저장소에 한 줄을 쓰므로: 한 곳에서 10분에 LOGIN_STARTS_PER_VISITOR 번까지, 표는 MAX_LOGIN_STATES 줄까지(sessions.ts)
+    if (!loginStarts.hit(visitorOf(c))) return c.redirect(`${pagePath('account', langOfPath(next))}?login=too_many`, 302)
     const state = newToken()
     const nonce = newToken()
     const { verifier, challenge } = pkcePair()
     db.prepare('insert into oauth_states (state, nonce, verifier, next, created_at) values (?, ?, ?, ?, ?)').run(state, nonce, verifier, next, now())
+    sweepLoginStates(db, now())
+    setCookie(c, LOGIN, state, { httpOnly: true, secure: config.secureCookies, sameSite: 'Lax', path: '/', maxAge: LOGIN_WINDOW / 1000 })
     return c.redirect(google.authUrl({ state, nonce, challenge }), 302)
   })
 
   app.get('/auth/google/callback', async (c) => {
     const state = c.req.query('state') ?? ''
-    const row = db.prepare('select * from oauth_states where state = ?').get(state) as { nonce: string; verifier: string; next: string; created_at: number } | undefined
+    // 이 브라우저가 시작한 로그인인지: 쿠키와 주소의 state 가 같아야 한다. 아니면 저장소를 보지도, 구글에 묻지도 않는다.
+    const started = getCookie(c, LOGIN) ?? ''
+    deleteCookie(c, LOGIN, { path: '/', secure: config.secureCookies })
+    const mine = state !== '' && sameText(state, started)
+    const row = mine ? (db.prepare('select * from oauth_states where state = ?').get(state) as { nonce: string; verifier: string; next: string; created_at: number } | undefined) : undefined
     if (row) db.prepare('delete from oauth_states where state = ?').run(state)
     const next = row?.next ?? '/app'
     const back = (reason: string) => c.redirect(`${pagePath('account', langOfPath(next))}?login=${reason}`, 302)
-    if (c.req.query('error')) return back('cancelled')
+    if (mine && c.req.query('error')) return back('cancelled')
     const code = c.req.query('code')
     if (!google || !row || !code || row.created_at < now() - LOGIN_WINDOW) return back('failed')
     try {
       const claims = await google.signIn(code, row.verifier, row.nonce)
+      const existing = findUser(db, claims)
+      if (existing === 'conflict') {
+        console.log('login refused: this email already belongs to an account made with a different google account')
+        return back('account_conflict')
+      }
       // 새로 가입하는 사람이면 한도를 본다(이미 있는 계정의 로그인은 그대로)
-      if (!findUser(db, claims)) {
+      if (!existing) {
         const verdict = signups.allow(visitorOf(c))
         if (verdict !== 'ok') return back(verdict === 'visitor' ? 'signup_limited' : 'signup_paused')
       }
-      startSession(c, upsertUser(db, claims, now()).id)
+      startSession(c, upsertUser(db, claims, existing, now()).id)
       return c.redirect(next, 302)
     } catch (error) {
       console.error('google login failed:', error instanceof LoginError ? error.message : error)
@@ -289,11 +351,14 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : ''
     if (!/^[^@\s]+@[^@\s]+$/.test(email)) return c.json({ error: 'bad_email' }, 400)
     const claims: Claims = { email, name: typeof body?.name === 'string' ? body.name.slice(0, 100) : '', sub: null }
-    if (!findUser(db, claims)) {
+    // 고유번호가 없는 로그인이라 'conflict' 는 나오지 않는다(메일로만 찾는다)
+    const found = findUser(db, claims)
+    const existing = found === 'conflict' ? undefined : found
+    if (!existing) {
       const verdict = signups.allow(visitorOf(c))
       if (verdict !== 'ok') return c.json({ error: verdict === 'visitor' ? 'signup_limited' : 'signup_paused' }, 429)
     }
-    const user = upsertUser(db, claims, now())
+    const user = upsertUser(db, claims, existing, now())
     startSession(c, user.id)
     return c.json({ user: publicUser(user, now()) })
   })
@@ -305,6 +370,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
 
   /** 내 정보 내려받기(export-data.ts): 한 파일(JSON)로, 작업은 하나씩 흘려 보낸다 */
   app.get('/me/export', requireUser, (c) => {
+    if (!ownNavigation(c)) return c.json({ error: 'cross_site' }, 403)
     const chunks = accountExport(db, userOf(c), now())
     const encoder = new TextEncoder()
     const stream = new ReadableStream<Uint8Array>({
@@ -394,12 +460,15 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   // ── 문의하기(inbox.ts) — 누구나 보내고, 관리자 화면에서 읽는다. 알림 메일에는 번호·종류만. ──
   const inbox = createInbox({ db, now })
   const contactLimiter = createRateLimiter(config.contactLimit ?? CONTACT_PER_VISITOR, CONTACT_WINDOW, now)
+  // 한 곳의 하루 몫. 화면 시험이 10분 몫을 늘렸으면(CONTACT_LIMIT) 하루 몫도 그만큼은 되게.
+  const contactDaily = createRateLimiter(Math.max(CONTACT_PER_VISITOR_DAY, config.contactLimit ?? 0), 24 * 60 * 60 * 1000, now)
 
   app.post('/contact', bodyLimit({ maxSize: MAX_CONTACT_BYTES, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
     const message = parseContact(await c.req.json().catch(() => null))
     if (message === null) return c.json({ error: 'bad_request' }, 400)
-    // IP 는 메모리에서 10분 안에 사라진다(문의와 함께 저장하지 않는다)
-    if (!contactLimiter.hit(visitorOf(c))) return c.json({ error: 'rate_limited' }, 429)
+    // 방문자 주소는 메모리에만 있고 24시간 안에 사라진다(문의와 함께 저장하지 않는다)
+    const visitor = visitorOf(c)
+    if (!contactLimiter.hit(visitor) || !contactDaily.hit(visitor)) return c.json({ error: 'rate_limited' }, 429)
     // 숨긴 칸을 채운 자동 프로그램에는 받은 척만 한다(다른 방법을 찾지 않게)
     if (message === 'bot') return c.json({ ok: true })
     inbox.prune()
@@ -415,6 +484,34 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   })
 
   // ── 말로 고치기 ──
+  /** 로그인했으면 계정, 아니면 방문자 주소로 센다(주소는 메모리에서 10분 안에 사라진다). 주소를 모르면 null(모두 한 묶음). */
+  const assistKey = (c: Context<Env>): string | null => {
+    const user = c.get('user')
+    if (user) return `u:${user.id}`
+    const visitor = visitorOf(c)
+    return visitor ? `ip:${visitor}` : null
+  }
+
+  /**
+   * AI 를 부르기 전에 자리를 잡는다. 모두 합쳐 ASSIST_WAITING 개까지, 한 사람(계정·방문자 주소)은 한 번에 하나만 —
+   * 한 사람이 요청 여럿을 한꺼번에 보내 자리를 다 차지하면 그동안 아무도 쓰지 못한다(2026-12-03 보안 점검).
+   * 자리가 없어 막힌 요청은 횟수(10분에 20번)를 쓰지 않는다.
+   */
+  const assistBusy = new Set<string>()
+  const assistSeat = (c: Context<Env>): { refuse: Response } | { leave: () => void } => {
+    const key = assistKey(c)
+    if ((key !== null && assistBusy.has(key)) || assistWaiting >= ASSIST_WAITING) return { refuse: c.json({ error: 'busy' }, 503) }
+    if (!assistLimiter.hit(key)) return { refuse: c.json({ error: 'rate_limited' }, 429) }
+    assistWaiting += 1
+    if (key !== null) assistBusy.add(key)
+    return {
+      leave: () => {
+        assistWaiting -= 1
+        if (key !== null) assistBusy.delete(key)
+      },
+    }
+  }
+
   app.get('/assist/health', async (c) => c.json({ ready: assist ? await assist.ready() : false }))
 
   app.post('/assist/edit', bodyLimit({ maxSize: 300_000, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
@@ -424,22 +521,19 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     const lang: Lang = body?.lang === 'ko' || body?.lang === 'ja' ? body.lang : 'en'
     const state = parseAssistState(body?.state)
     if (!instruction || instruction.length > MAX_INSTRUCTION || !state) return c.json({ error: 'bad_request' }, 400)
-    // 로그인했으면 계정, 아니면 IP 로 센다(IP 는 메모리에서 10분 안에 사라진다).
-    const user = c.get('user')
-    const key = user ? `u:${user.id}` : `ip:${visitorOf(c)}`
-    if (!assistLimiter.hit(key)) return c.json({ error: 'rate_limited' }, 429)
-    if (assistWaiting >= ASSIST_WAITING) return c.json({ error: 'busy' }, 503)
-    assistWaiting += 1
+    const seat = assistSeat(c)
+    if ('refuse' in seat) return seat.refuse
     try {
-      const result = parseReply(await assist.complete(buildMessages(state, instruction, lang), RESPONSE_SCHEMA), state)
+      // 보낸 사람이 떠나면(c.req.raw.signal) AI 에게 맡긴 일도 그만둔다
+      const result = parseReply(await assist.complete(buildMessages(state, instruction, lang), RESPONSE_SCHEMA, c.req.raw.signal), state)
       if (!result || (!result.reply && result.ops.length === 0)) return c.json({ error: 'bad_reply' }, 502)
       pulse.count('chat_edit', agentOf(c.req.header('user-agent')))
       return c.json(result)
     } catch (error) {
-      console.error('assist failed:', error instanceof Error ? error.message : error)
+      if (!c.req.raw.signal.aborted) console.error('assist failed:', error instanceof Error ? error.message : error)
       return c.json({ error: 'assist_failed' }, 502)
     } finally {
-      assistWaiting -= 1
+      seat.leave()
     }
   })
 
@@ -448,21 +542,18 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     if (!assist) return c.json({ error: 'assist_off' }, 503)
     const request = parseHighlightRequest(await c.req.json().catch(() => null))
     if (!request) return c.json({ error: 'bad_request' }, 400)
-    const user = c.get('user')
-    const key = user ? `u:${user.id}` : `ip:${visitorOf(c)}`
-    if (!assistLimiter.hit(key)) return c.json({ error: 'rate_limited' }, 429)
-    if (assistWaiting >= ASSIST_WAITING) return c.json({ error: 'busy' }, 503)
-    assistWaiting += 1
+    const seat = assistSeat(c)
+    if ('refuse' in seat) return seat.refuse
     try {
-      const picks = parseHighlights(await assist.complete(highlightMessages(request), HIGHLIGHT_SCHEMA), request)
+      const picks = parseHighlights(await assist.complete(highlightMessages(request), HIGHLIGHT_SCHEMA, c.req.raw.signal), request)
       if (!picks) return c.json({ error: 'bad_reply' }, 502)
       pulse.count('ai_highlights', agentOf(c.req.header('user-agent')))
       return c.json({ picks })
     } catch (error) {
-      console.error('highlights failed:', error instanceof Error ? error.message : error)
+      if (!c.req.raw.signal.aborted) console.error('highlights failed:', error instanceof Error ? error.message : error)
       return c.json({ error: 'assist_failed' }, 502)
     } finally {
-      assistWaiting -= 1
+      seat.leave()
     }
   })
 
@@ -525,12 +616,18 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
       alerts: { email: admin?.alerts.email ?? null, mail: admin?.alerts.mail ?? false },
       messages: { open: inbox.open() },
       signups: { last24h: signups.last24h(), perDay: signups.perDay, paused: signups.paused() },
+      // 방문자 주소가 넘어오는지: ok · missing(앞단이 넘겨주지 않는다 — 방문자별 한도가 한 묶음으로 센다) · unknown(아직 요청이 적다)
+      visitors: visitorWatch.state(),
       settings: { enforced: config.enforcePlans === true, billing: billing !== null, googleLogin: google !== null, connector: config.connector ?? true },
     }),
   )
 
-  // 문의: 최근 100개, 답함 표시·되돌리기, 지우기(잘못 온 것·지워 달라는 요청)
-  app.get('/admin/messages', (c) => c.json({ messages: inbox.list(), open: inbox.open() }))
+  // 문의: 최근 100개(before 를 주면 그보다 먼저 온 100개), 답함 표시·되돌리기, 지우기(잘못 온 것·지워 달라는 요청)
+  app.get('/admin/messages', (c) => {
+    const before = c.req.query('before')
+    if (before !== undefined && !/^\d{1,15}$/.test(before)) return c.json({ error: 'bad_request' }, 400)
+    return c.json({ messages: inbox.list(100, before === undefined ? null : Number(before)), open: inbox.open(), total: inbox.total() })
+  })
   app.post('/admin/messages/:id/done', async (c) => {
     const id = Number(c.req.param('id'))
     const body = (await c.req.json().catch(() => null)) as { done?: unknown } | null
@@ -556,6 +653,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   /** 백업 내려받기(다른 곳에 보관할 때). 백업 이름 꼴만 — 다른 파일이나 위 폴더로는 갈 수 없다. */
   app.get('/admin/backups/:name', (c) => {
     const name = c.req.param('name')
+    if (!ownNavigation(c)) return c.json({ error: 'cross_site' }, 403)
     const backup = listBackups(admin?.backupDir ?? null).find((item) => item.name === name)
     if (!backup || !BACKUP_FILE.test(name) || !admin?.backupDir) return c.json({ error: 'not_found' }, 404)
     const stream = Readable.toWeb(createReadStream(join(admin.backupDir, name))) as ReadableStream
