@@ -65,13 +65,23 @@ export async function getRemote(id: string): Promise<SavedProject | null> {
   return parseProject(((await response.json()) as { project: unknown }).project)
 }
 
-/** stale: 다른 기기에서 더 나중에 고친 판이 서버에 있다(덮지 않았다). */
-export async function putRemote(project: SavedProject): Promise<'ok' | 'stale' | 'failed'> {
+/**
+ * stale: 다른 기기에서 더 나중에 고친 판이 서버에 있다(덮지 않았다).
+ * full: 계정에 둘 자리가 찼다(작업 500개 또는 합쳐 100MB — server/app/app.ts). 이 브라우저에는 그대로 저장돼 있다.
+ */
+export async function putRemote(project: SavedProject): Promise<'ok' | 'stale' | 'full' | 'failed'> {
   try {
     const response = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, { method: 'PUT', headers: json, body: JSON.stringify(project) })
-    release(response)
-    if (response.ok) return 'ok'
-    return response.status === 409 ? 'stale' : 'failed'
+    if (response.ok) {
+      release(response)
+      return 'ok'
+    }
+    if (response.status !== 409) {
+      release(response)
+      return 'failed'
+    }
+    const error = ((await response.json().catch(() => null)) as { error?: string } | null)?.error
+    return error === 'too_many' || error === 'storage_full' ? 'full' : 'stale'
   } catch {
     return 'failed'
   }

@@ -35,6 +35,7 @@ import { pulse } from '../pulse'
 import { promptInstall, useCanInstall } from '../pwa/install'
 import { registerServiceWorker } from '../pwa/register'
 import { useOnline } from '../pwa/useOnline'
+import { dialogOpen, useDialogFocus } from '../a11y/dialogFocus'
 import { Logo, LangPicker } from '../site/Chrome'
 import { ContactLink } from '../site/contact/ContactLink'
 import { NoticeBar } from '../site/NoticeBar'
@@ -765,6 +766,8 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
       if (target.closest('input, textarea, select')) return
+      // 창(내 작업·내보내기)이 떠 있는 동안에는 뒤 화면의 단축키가 듣지 않는다 — Delete 가 고른 그래픽을 지우지 않게
+      if (dialogOpen()) return
       if (event.key === ' ' && target.tagName !== 'BUTTON') {
         event.preventDefault()
         const video = videoRef.current
@@ -792,7 +795,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const mounted = useRef(true)
   const discarded = useRef(false)
   const ownerRef = useRef(initial.owner)
-  const [syncState, setSyncState] = useState<'off' | 'synced' | 'failed' | 'stale'>('off')
+  const [syncState, setSyncState] = useState<'off' | 'synced' | 'failed' | 'stale' | 'full'>('off')
   const onSavedRef = useRef(onSaved)
   useEffect(() => {
     onSavedRef.current = onSaved
@@ -1025,7 +1028,16 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const accountCopy = ACCOUNT_COPY[lang]
   const saveLabel: Record<Exclude<SaveState, 'idle'>, string> = {
     saving: copy.projects.saving,
-    saved: syncState === 'synced' ? accountCopy.synced : syncState === 'failed' ? accountCopy.syncFailed : syncState === 'stale' ? accountCopy.syncStale : copy.projects.saved,
+    saved:
+      syncState === 'synced'
+        ? accountCopy.synced
+        : syncState === 'failed'
+          ? accountCopy.syncFailed
+          : syncState === 'stale'
+            ? accountCopy.syncStale
+            : syncState === 'full'
+              ? accountCopy.syncFull
+              : copy.projects.saved,
     savedNoVideo: copy.projects.savedNoVideo,
     failed: copy.projects.failed,
     unavailable: copy.projects.unavailable,
@@ -1509,9 +1521,28 @@ function ExportDialog({ copy, lang, state, baseName, onClose, onRetry }: ExportD
   // 로그인하거나 요금제를 본 뒤 이 작업으로 돌아온다(주소의 ?project=).
   const back = typeof window === 'undefined' ? pagePath('app', lang) : `${window.location.pathname}${window.location.search}`
   const accountPath = pagePath('account', lang)
+  // 초점을 창에 두고 Tab 을 창 안에서 돌린다. 내보내는 중에는 Esc 로 닫지 않는다(실수로 취소하지 않게 — 「취소」 단추로)
+  const dialog = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialog, state.stage === 'running' ? null : onClose)
+  // 화면 낭독기에 알릴 말: 내보내는 동안은 4분의 1마다, 끝나면 결과를(제목은 창의 이름이라 바뀌어도 읽어 주지 않는다)
+  const announce =
+    state.stage === 'running'
+      ? fill(copy.exporting, { n: Math.floor(state.progress * 4) * 25 })
+      : state.stage === 'done'
+        ? copy.exportDone
+        : state.stage === 'blocked'
+          ? copy.exportBlocked[state.reason]
+          : state.stage === 'failed'
+            ? state.unsupported
+              ? copy.exportUnsupported
+              : copy.exportFailed
+            : ''
   return (
     <div className="dialog-back" role="presentation">
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title">
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" tabIndex={-1} ref={dialog}>
+        <p className="sr-only" role="status" data-testid="export-status">
+          {announce}
+        </p>
         <button type="button" className="dialog__close" onClick={onClose} aria-label={state.stage === 'running' ? copy.cancel : copy.close}>
           <X size={18} />
         </button>

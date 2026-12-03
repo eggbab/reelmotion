@@ -32,6 +32,7 @@ import type { LegalDocs } from './types'
  *   3년 두고 지운다. 남용 막기로 IP 를 메모리에 10분까지. 같은 저장소라 하루 백업에 들어간다. 운영자에게 가는 알림 메일에는 번호·종류만.
  *   답은 회사 메일(vmelabs@outlook.com — Microsoft Outlook)에서 보낸다 → 위탁·국외 이전(Microsoft). 메일함의 답장도 3년 뒤 지운다(docs/operations.md).
  * - 내 정보 내려받기(server/app/export-data.ts, 2026-11-19): 로그인한 본인에게 계정·요금제·달마다 내보내기 수·로그인 시각·저장한 작업을 한 파일로.
+ * - 가입 남용 막기(server/app/signup.ts, 2026-12-03): 새 계정을 만든 횟수를 한 곳(IP)마다 세느라 IP 를 메모리에 24시간까지(저장 안 함). 「로그인 기록」 줄에 적었다.
  * - 바깥 회사: 브라우저 안 받아쓰기의 모델 파일만 Hugging Face 에서 직접 받는다. 실행 파일(onnxruntime)은 우리 서버에서 준다.
  */
 export const PRIVACY: LegalDocs = {
@@ -85,7 +86,7 @@ export const PRIVACY: LegalDocs = {
               '말소리: 받아 적는 동안 서버의 메모리에만 두고, 결과를 돌려주면 바로 지웁니다. 디스크에 저장하지 않습니다.',
               '접속 정보: 접속 기록을 남기지 않습니다. 서버 오류를 고치기 위한 기록에도 IP 주소와 말소리를 남기지 않습니다.',
               '계정 정보, 계정에 저장한 작업, 내보내기 횟수: 탈퇴할 때까지 보관하고, 탈퇴하면 바로 지웁니다. 작업 하나는 「내 작업」에서 지우면 바로 지웁니다. 한도를 확인할 때 받은 영상 길이는 저장하지 않습니다.',
-              '로그인 기록: 로그인 유지 기간(30일, 쓸 때마다 다시 30일)이 끝나거나 로그아웃하면 지웁니다.',
+              '로그인 기록: 로그인 유지 기간(30일, 쓸 때마다 다시 30일)이 끝나거나 로그아웃하면 지웁니다. 계정을 한꺼번에 많이 만드는 것을 막으려고, 새 계정을 만든 횟수를 세는 동안 IP 주소를 서버 메모리에 24시간까지 둡니다(저장하지 않습니다).',
               '커넥터로 보낸 대본: 계획만 볼 때는 돌려주면 바로 지웁니다. 「편집기로 열기」로 링크를 만들면 그 대본과 스타일을 최대 7일 보관한 뒤 지우며, 백업에는 넣지 않습니다. 그동안 링크를 아는 사람은 그 대본을 열 수 있습니다. 남용을 막으려고 링크를 만든 횟수를 셀 때, 요청을 보낸 서버(보통 Claude·ChatGPT 의 서버)의 IP 주소를 서버 메모리에 1분까지 둡니다.',
               '백업: 장애에 대비해 계정 정보, 계정에 저장한 작업, 내보내기 횟수, 쓰임 횟수와 오류, 문의를 하루 한 번 백업하고, 30일이 지난 백업은 지웁니다. 그래서 탈퇴하거나 지운 정보도 백업에는 최대 30일 남을 수 있습니다.',
               '말로 고치기·AI 그래픽 찾기에 보낸 글: 답을 돌려주면 바로 지웁니다. 로그인하지 않았으면 남용을 막으려고 요청 횟수를 셀 때 IP 주소를 서버 메모리에 10분까지 둡니다.',
@@ -227,7 +228,7 @@ export const PRIVACY: LegalDocs = {
               'Speech audio: held only in the server’s memory while it is transcribed, and deleted as soon as the result is returned. It is never written to disk.',
               'Connection information: we keep no access logs. Records we keep to fix server errors contain no IP addresses or audio either.',
               'Account information, projects kept in your account and your export count: kept until you delete your account, then deleted right away. Deleting a project in My projects deletes it right away. The video length we receive to check limits is not kept.',
-              'Login records: deleted when the login period ends (30 days, renewed as you use the Service) or when you log out.',
+              'Login records: deleted when the login period ends (30 days, renewed as you use the Service) or when you log out. To stop accounts being created in bulk, your IP address is held in server memory for up to 24 hours while new accounts are counted (it is not saved).',
               'Scripts sent through the connector: when you only preview a plan, deleted as soon as the plan is returned. When a link to the editor is made, the script and style are kept for up to 7 days and then deleted, and they are not included in backups. During that time anyone who has the link can open the script. To prevent abuse, the IP address of the server that sent the request (normally a Claude or ChatGPT server) is held in server memory for up to 1 minute to count how many links were made.',
               'Backups: to recover from failures, we back up account information, projects kept in accounts, export counts, usage counts and errors, and messages once a day, and delete backups older than 30 days. Information you delete, including a closed account, may therefore remain in a backup for up to 30 days.',
               'Text sent for chat editing and AI moments: deleted as soon as the answer is returned. If you are not logged in, your IP address is held in server memory for up to 10 minutes to count requests and prevent abuse.',
@@ -369,7 +370,7 @@ export const PRIVACY: LegalDocs = {
               '音声: 文字起こしの間だけサーバーのメモリに置き、結果をお返ししたらすぐに消します。ディスクには保存しません。',
               '接続情報: アクセス記録を残しません。サーバーの障害を直すための記録にも、IP アドレスと音声は残しません。',
               'アカウント情報、アカウントに保存したプロジェクト、書き出し回数: 退会するまで保管し、退会するとすぐに消します。プロジェクトは「マイプロジェクト」で削除するとすぐに消します。上限の確認で受け取った動画の長さは保存しません。',
-              'ログインの記録: ログインの保持期間(30日、使うたびに延長)が終わるか、ログアウトすると消します。',
+              'ログインの記録: ログインの保持期間(30日、使うたびに延長)が終わるか、ログアウトすると消します。アカウントの大量作成を防ぐため、新しいアカウントの作成回数を数えるあいだ、IP アドレスをサーバーのメモリに最大24時間置きます(保存はしません)。',
               'コネクターで送られた台本: 計画を見るだけの場合は、お返ししたらすぐに消します。「エディターで開く」でリンクを作った場合は、その台本とスタイルを最大7日間保管してから消し、バックアップには含めません。その間、リンクを知っている人はその台本を開けます。不正利用を防ぐため、リンクを作った回数を数えるあいだ、要求を送ってきたサーバー(通常は Claude・ChatGPT のサーバー)の IP アドレスをサーバーのメモリに最大1分置きます。',
               'バックアップ: 障害に備えて、アカウント情報・アカウントに保存したプロジェクト・書き出し回数・利用回数とエラー・お問い合わせを1日1回バックアップし、30日を過ぎたバックアップは削除します。そのため、退会や削除をした情報もバックアップには最大30日残ることがあります。',
               '話して直す・AIで見せ場を探すに送った文: 答えをお返ししたらすぐに消します。ログインしていない場合は、不正利用を防ぐため、回数を数えるあいだ IP アドレスをサーバーのメモリに最大10分置きます。',

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { LANGS } from '../../langs'
+import { MAX_ACCOUNT_BYTES, MAX_PROJECTS } from '../../../server/app/app'
 import { KEEP_DAYS } from '../../../server/app/inbox'
 import { CONTACT_COPY } from '../contact/copy'
 import { PRIVACY } from './privacy'
@@ -67,6 +68,17 @@ describe('약관·정책 글', () => {
       const privacy = PRIVACY[id].sections.flatMap((section) => section.blocks.flatMap(allText)).join(' ')
       expect(privacy, id).toContain(years[id])
       expect(CONTACT_COPY[id].privacy, id).toContain(years[id])
+    }
+  })
+
+  it('계정에 두는 자리(작업 500개·합쳐 100MB)는 서버와 약관이 같다', () => {
+    expect(MAX_PROJECTS).toBe(500)
+    expect(MAX_ACCOUNT_BYTES).toBe(100_000_000)
+    const sizes: Record<string, string> = { ko: '100MB', en: '100 MB', ja: '100MB' }
+    for (const { id } of LANGS) {
+      const terms = LEGAL_DOCS.terms[id].sections.flatMap((section) => section.blocks.flatMap(allText)).join(' ')
+      expect(terms, id).toContain('500')
+      expect(terms, id).toContain(sizes[id])
     }
   })
 

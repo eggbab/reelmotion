@@ -1,5 +1,5 @@
 import { Minus, Plus } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { joinWords } from '../captions/segment'
 import type { Graphic } from '../motion/types'
@@ -145,6 +145,7 @@ export function Timeline({ copy, graphics, duration, time, selectedId, onSelect,
     event.preventDefault()
   }
 
+  const keysId = useId()
   const step = tickStep(pps)
   const ticks = Array.from({ length: Math.floor(duration / step) + 1 }, (_, i) => i * step)
   return (
@@ -220,6 +221,7 @@ export function Timeline({ copy, graphics, duration, time, selectedId, onSelect,
               onKeyDown={(event) => onBlockKey(event, g)}
               onFocus={() => onSelect(g.id)}
               aria-label={`${copy.graphics.kinds[g.kind]} ${summary(g)}, ${g.start.toFixed(1)}–${g.end.toFixed(1)}s`}
+              aria-describedby={keysId}
             >
               <strong>{copy.graphics.kinds[g.kind]}</strong> <span>{summary(g)}</span>
             </button>
@@ -227,6 +229,10 @@ export function Timeline({ copy, graphics, duration, time, selectedId, onSelect,
           <div className="timeline__head" style={{ left: time * pps }} aria-hidden="true" />
         </div>
       </div>
+      {/* 블록을 키보드로 쓰는 법 — 화면 낭독기가 블록 이름 뒤에 읽는다 */}
+      <p id={keysId} className="sr-only">
+        {copy.blockKeys}
+      </p>
     </div>
   )
 }

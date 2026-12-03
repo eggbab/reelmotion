@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useRef } from 'react'
 import { useLocation } from 'react-router'
+import { RouteAnnouncer } from './a11y/RouteAnnouncer'
 import { LangProvider } from './lang'
 import { ContactPage } from './site/contact/ContactPage'
 import { LandingPage } from './site/LandingPage'
@@ -38,14 +39,20 @@ export function AppRoutes() {
   const match = matchPage(pathname)
   if (!match) {
     return (
-      <LangProvider lang={langOfPath(pathname)} page="home">
-        <NotFoundPage />
-      </LangProvider>
+      <>
+        <RouteAnnouncer />
+        <LangProvider lang={langOfPath(pathname)} page="home">
+          <NotFoundPage />
+        </LangProvider>
+      </>
     )
   }
   const { page, lang } = match
   return (
-    <LangProvider lang={lang} page={page}>
+    <>
+      {/* 쪽을 옮기면 새 제목을 읽어 주고 초점을 맨 위로(화면 낭독기·키보드) — 문서의 맨 앞에 둔다 */}
+      <RouteAnnouncer />
+      <LangProvider lang={lang} page={page}>
       {page === 'app' ? (
         <Suspense fallback={<div className="editor" />}>
           <EditorPage />
@@ -71,6 +78,7 @@ export function AppRoutes() {
           <LegalPage page={page} />
         </Suspense>
       )}
-    </LangProvider>
+      </LangProvider>
+    </>
   )
 }

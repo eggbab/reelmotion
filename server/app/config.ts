@@ -1,6 +1,7 @@
 import { BUSINESS } from '../../src/site/business'
 import type { AppConfig } from './app'
 import { CONTACT_PER_VISITOR } from './inbox'
+import { SIGNUP_PER_DAY, SIGNUP_PER_VISITOR } from './signup'
 import type { GoogleConfig } from './google'
 
 /**
@@ -23,6 +24,8 @@ import type { GoogleConfig } from './google'
  * | ADMIN_EMAILS | 문의 메일(business.ts) | 관리자 화면(/admin)을 쓸 수 있는 로그인 메일, 쉼표로 여럿 |
  * | CONNECTOR | 1 | 0 이면 Claude·ChatGPT 커넥터(/mcp)를 끈다 — 남용될 때 쓰는 스위치. 이미 만든 링크는 기한(7일)까지 열린다 |
  * | CONTACT_LIMIT | 5 | 문의하기: 한 곳(IP)에서 10분에 받는 수(1~1000). 화면 시험만 늘린다(e2e/compose.test.yml) |
+ * | SIGNUP_PER_DAY | 1000 | 가입 남용 막기: 모두 합쳐 24시간에 만들 수 있는 새 계정 수(1~1000000). 닿으면 새 가입을 닫고 운영자에게 알린다 — 사람이 몰린 것이면 올린다 |
+ * | SIGNUP_LIMIT | 10 | 가입 남용 막기: 한 곳(IP)에서 24시간에 만들 수 있는 새 계정 수(1~100000). 화면 시험만 늘린다 |
  */
 export type SmtpConfig = { host: string; port: number; user: string | null; pass: string | null; from: string }
 export type ServerConfig = AppConfig & {
@@ -65,6 +68,13 @@ export function readConfig(env: Record<string, string | undefined>): ServerConfi
   const watchSeconds = Number(env.WATCH_SECONDS || 300)
   const contactLimit = Number(env.CONTACT_LIMIT || CONTACT_PER_VISITOR)
   if (!Number.isInteger(contactLimit) || contactLimit < 1 || contactLimit > 1000) throw new Error(`CONTACT_LIMIT 는 1~1000 사이의 정수여야 합니다: ${env.CONTACT_LIMIT}`)
+  const whole = (name: string, fallback: number, max: number) => {
+    const value = Number(env[name] || fallback)
+    if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${name} 는 1~${max} 사이의 정수여야 합니다: ${env[name]}`)
+    return value
+  }
+  const signupPerDay = whole('SIGNUP_PER_DAY', SIGNUP_PER_DAY, 1_000_000)
+  const signupPerVisitor = whole('SIGNUP_LIMIT', SIGNUP_PER_VISITOR, 100_000)
   return {
     host: env.APP_HOST || '0.0.0.0',
     port: Number(env.APP_PORT || 8787),
@@ -77,6 +87,8 @@ export function readConfig(env: Record<string, string | undefined>): ServerConfi
     enforcePlans: flag(env.ENFORCE_PLANS, false),
     connector: flag(env.CONNECTOR, true),
     contactLimit,
+    signupPerDay,
+    signupPerVisitor,
     backupDays,
     alertEmail: text(env.ALERT_EMAIL) ?? BUSINESS.contactEmail,
     smtp,

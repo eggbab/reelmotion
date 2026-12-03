@@ -1,5 +1,6 @@
 import { Film, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
+import { useDialogFocus } from '../a11y/dialogFocus'
 import type { Lang } from '../langs'
 import { posterUrl } from '../media/clips'
 import type { EditorCopy } from './copy'
@@ -82,13 +83,9 @@ export function ProjectsDialog({ copy, lang, currentId, onOpen, onNew, onDelete,
   const { state, reload } = useProjectList()
   const p = copy.projects
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  // 초점을 창에 두고 Tab 을 창 안에서 돌리고 Esc 로 닫는다(닫으면 열기 전에 있던 단추로)
+  const dialog = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialog, onClose)
 
   const remove = async (id: string) => {
     await onDelete(id)
@@ -97,7 +94,7 @@ export function ProjectsDialog({ copy, lang, currentId, onOpen, onNew, onDelete,
 
   return (
     <div className="dialog-back" role="presentation" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="dialog dialog--projects" role="dialog" aria-modal="true" aria-labelledby="projects-title">
+      <div className="dialog dialog--projects" role="dialog" aria-modal="true" aria-labelledby="projects-title" tabIndex={-1} ref={dialog}>
         <button type="button" className="dialog__close" onClick={onClose} aria-label={copy.close}>
           <X size={18} />
         </button>

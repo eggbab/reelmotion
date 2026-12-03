@@ -105,6 +105,8 @@ export type EditorCopy = {
   zoomIn: string
   zoomOut: string
   scrub: string
+  /** 타임라인 블록을 키보드로 쓰는 법(화면 낭독기가 블록 이름 뒤에 읽는다) */
+  blockKeys: string
   /** 오른쪽 판의 제목(화면 낭독기만 읽는다 — 제목 단계를 건너뛰지 않게) */
   panelTitle: string
   /** 되돌리기·다시 하기 단추(src/editor/history.ts) */
@@ -289,6 +291,7 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
     lanes: ['Titles', 'Names', 'Data', 'Captions'],
     zoomIn: 'Zoom in the timeline',
     zoomOut: 'Zoom out the timeline',
+    blockKeys: 'Left and right arrow keys move it by 0.1 seconds, with Shift by 1 second. Change the start and end times in the panel.',
     scrub: 'Move through the video',
     panelTitle: 'Edit',
     undo: 'Undo',
@@ -467,6 +470,7 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
     lanes: ['제목', '이름표', '데이터', '자막'],
     zoomIn: '타임라인 크게 보기',
     zoomOut: '타임라인 작게 보기',
+    blockKeys: '왼쪽·오른쪽 화살표 키로 0.1초씩, Shift 와 함께 누르면 1초씩 옮겨요. 시작·끝 시간은 옆 칸에서 고쳐요.',
     scrub: '영상 위치 옮기기',
     panelTitle: '편집',
     undo: '되돌리기',
@@ -645,6 +649,7 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
     lanes: ['タイトル', '名前', 'データ', '字幕'],
     zoomIn: 'タイムラインを拡大',
     zoomOut: 'タイムラインを縮小',
+    blockKeys: '左右の矢印キーで0.1秒ずつ、Shift を押しながらで1秒ずつ動かせます。開始・終了の時間は横のパネルで変えられます。',
     scrub: '動画の位置を動かす',
     panelTitle: '編集',
     undo: '元に戻す',

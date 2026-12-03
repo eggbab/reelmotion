@@ -11,6 +11,9 @@ export type AccountCopy = {
   off: string
   failed: string
   cancelled: string
+  /** 가입 남용 막기(server/app/signup.ts): 이 네트워크에서 새 계정을 많이 만들었을 때 · 새 가입을 잠시 닫았을 때 */
+  signupLimited: string
+  signupPaused: string
   devTitle: string
   devEmail: string
   devName: string
@@ -39,6 +42,8 @@ export type AccountCopy = {
   synced: string
   syncFailed: string
   syncStale: string
+  /** 계정에 둘 자리가 찼다(작업 500개·합쳐 100MB) */
+  syncFull: string
   /** 요금제·사용량·결제 */
   usage: string
   usageBeta: string
@@ -64,6 +69,8 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     off: 'Accounts are unavailable right now. The editor works without logging in.',
     failed: 'We could not log you in. Please try again.',
     cancelled: 'You cancelled the login.',
+    signupLimited: 'Too many new accounts were created from this network today. Log in with an account you already have, or try again tomorrow.',
+    signupPaused: 'New sign-ups are paused for today because so many people joined. Please come back tomorrow. You can still use the editor without logging in.',
     devTitle: 'Test login (development only)',
     devEmail: 'Email',
     devName: 'Name',
@@ -91,6 +98,7 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     synced: 'Saved in this browser and your account',
     syncFailed: 'Saved in this browser · not in your account yet',
     syncStale: 'A newer version from another device is in your account — reopen it from My projects',
+    syncFull: 'Saved in this browser · your account is full — delete projects you no longer need in My projects',
     usage: 'Exports this month: {used} of {limit}',
     usageBeta: 'Exports this month: {used} · no limits during the beta',
     current: 'Your plan',
@@ -113,6 +121,8 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     off: '지금은 계정 기능을 쓸 수 없어요. 편집기는 로그인 없이 쓸 수 있어요.',
     failed: '로그인하지 못했어요. 다시 시도해 주세요.',
     cancelled: '로그인을 취소했어요.',
+    signupLimited: '오늘 이 네트워크에서 새 계정이 너무 많이 만들어졌어요. 이미 만든 계정으로 로그인하거나 내일 다시 해 주세요.',
+    signupPaused: '오늘은 가입한 분이 많아 새 가입을 잠시 닫았어요. 내일 다시 와 주세요. 편집기는 로그인하지 않아도 쓸 수 있어요.',
     devTitle: '시험용 로그인(개발 전용)',
     devEmail: '메일',
     devName: '이름',
@@ -140,6 +150,7 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     synced: '이 브라우저와 계정에 저장됨',
     syncFailed: '이 브라우저에 저장됨 · 계정에는 아직',
     syncStale: '다른 기기에서 더 나중에 고친 판이 계정에 있어요 — 「내 작업」에서 다시 여세요',
+    syncFull: '이 브라우저에 저장됨 · 계정에는 자리가 찼어요 — 「내 작업」에서 안 쓰는 작업을 지워 주세요',
     usage: '이번 달 내보내기 {used}/{limit}번',
     usageBeta: '이번 달 내보내기 {used}번 · 베타 동안은 한도 없음',
     current: '지금 요금제',
@@ -162,6 +173,8 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     off: '今はアカウント機能を使えません。エディターはログインなしで使えます。',
     failed: 'ログインできませんでした。もう一度お試しください。',
     cancelled: 'ログインをキャンセルしました。',
+    signupLimited: '今日はこのネットワークから新しいアカウントが多く作られました。作成済みのアカウントでログインするか、明日もう一度お試しください。',
+    signupPaused: '今日は登録が多いため、新規登録を一時的に止めています。明日またお越しください。エディターはログインしなくても使えます。',
     devTitle: 'テスト用ログイン(開発専用)',
     devEmail: 'メール',
     devName: '名前',
@@ -189,6 +202,7 @@ export const ACCOUNT_COPY: Record<Lang, AccountCopy> = {
     synced: 'このブラウザとアカウントに保存済み',
     syncFailed: 'このブラウザに保存済み・アカウントにはまだ',
     syncStale: 'ほかの端末でより新しく直した版がアカウントにあります — 「マイプロジェクト」から開き直してください',
+    syncFull: 'このブラウザに保存済み · アカウントの空きがありません — 「マイプロジェクト」で使わないプロジェクトを削除してください',
     usage: '今月の書き出し {used}/{limit}回',
     usageBeta: '今月の書き出し {used}回・ベータ期間中は上限なし',
     current: '現在のプラン',

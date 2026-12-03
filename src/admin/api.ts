@@ -15,6 +15,7 @@ export type AdminOverview = {
   backups: { name: string; bytes: number }[]
   alerts: { email: string | null; mail: boolean }
   messages: { open: number }
+  signups: { last24h: number; perDay: number; paused: boolean }
   settings: { enforced: boolean; billing: boolean; googleLogin: boolean; connector: boolean }
 }
 

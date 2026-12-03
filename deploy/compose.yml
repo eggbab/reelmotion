@@ -60,6 +60,8 @@ services:
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # Claude·ChatGPT 커넥터(주소 /mcp). 남용될 때 0 으로 끈다 — 이미 만든 링크는 기한까지 열린다.
       CONNECTOR: ${CONNECTOR:-1}
+      # 가입 남용 막기: 모두 합쳐 24시간에 만들 수 있는 새 계정 수(기본 1000). 닿으면 새 가입을 닫고 알림 메일이 온다 — 사람이 몰린 것이면 올린다.
+      SIGNUP_PER_DAY: ${SIGNUP_PER_DAY:-}
     volumes:
       - app-data:/data
     restart: unless-stopped

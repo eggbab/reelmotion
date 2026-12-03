@@ -275,3 +275,25 @@ describe('내 정보 내려받기', () => {
     expect(data.usage).toEqual([])
   })
 })
+
+describe('계정에 둘 수 있는 자리', () => {
+  it('작업을 모두 합쳐 100MB 까지 — 넘으면 storage_full, 같은 작업을 고쳐 쓰는 것은 옛 판을 빼고 센다', async () => {
+    const { db, request, login } = setup()
+    const { cookie } = await login()
+    const user = (db.prepare('select id from users').get() as { id: string }).id
+    // 99.5MB 를 이미 쓰고 있는 계정(큰 작업 하나를 저장소에 바로 넣는다)
+    db.prepare('insert into projects (user_id, id, updated_at, data) values (?, ?, ?, ?)').run(user, 'big', 1, 'x'.repeat(99_500_000))
+    const big = { ...project('p1', 10), script: 'y'.repeat(600_000) }
+    const full = await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(big) })
+    expect(full.status).toBe(409)
+    expect(await full.json()).toEqual({ error: 'storage_full' })
+    // 작은 작업은 들어간다
+    expect((await request('/api/projects/p2', { method: 'PUT', cookie, body: JSON.stringify(project('p2', 10)) })).status).toBe(200)
+    // 큰 작업을 지우면 다시 들어간다
+    db.prepare("delete from projects where id = 'big'").run()
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(big) })).status).toBe(200)
+    // 같은 작업을 고쳐 쓸 때는 그 작업의 옛 크기를 빼고 센다
+    db.prepare('insert into projects (user_id, id, updated_at, data) values (?, ?, ?, ?)').run(user, 'big', 1, 'x'.repeat(99_000_000))
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify({ ...big, updatedAt: 20 }) })).status).toBe(200)
+  })
+})

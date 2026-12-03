@@ -73,6 +73,9 @@ function LoginCard({ me, copy, next, toWork, result }: { me: Me; copy: AccountCo
       {toWork && <p>{copy.backToWork}</p>}
       {result === 'failed' && <p className="account-note is-error">{copy.failed}</p>}
       {result === 'cancelled' && <p className="account-note">{copy.cancelled}</p>}
+      {/* 가입 남용 막기(server/app/signup.ts) */}
+      {result === 'signup_limited' && <p className="account-note is-error">{copy.signupLimited}</p>}
+      {result === 'signup_paused' && <p className="account-note is-error">{copy.signupPaused}</p>}
       {me.login.google ? (
         <a className="btn-google" href={loginUrl(next)}>
           <GoogleMark />

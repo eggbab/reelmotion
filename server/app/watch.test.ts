@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { SMTPServer } from 'smtp-server'
 import { createChecks, createSmtpMailer, createWatchdog, smtpTransport } from './watch'
 import type { CheckResult, Mailer } from './watch'
 
@@ -223,5 +224,127 @@ describe('메일 보내기(SMTP)', () => {
         : Buffer.from(text.replace(/_/g, ' ').replace(/=([0-9A-F]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))), 'latin1')
     const subject = words.length > 0 ? Buffer.concat(words.map(decode)).toString('utf8') : header
     expect(subject).toBe('[ReelMotion] 시험 메일')
+  })
+})
+
+/**
+ * 운영과 같은 조건의 메일 서버(암호화 연결 + 계정 로그인)로 보내 본다 — 위의 가짜 서버는 암호화 없이 대화만 받는다.
+ * 지메일은 587(STARTTLS)·465(처음부터 TLS)에 앱 비밀번호 로그인이다. 시험 서버의 인증서는 스스로 서명한 것이라
+ * 이 시험만 인증서 확인을 끈다(tls.rejectUnauthorized) — 끄지 않으면 거절하는 것도 함께 본다.
+ */
+describe('메일 보내기 — 암호화 연결과 로그인(운영과 같은 조건)', () => {
+  const ACCOUNT = { user: 'alerts@example.com', pass: 'app-password-16ch' }
+
+  async function mailServer(options: { secure?: boolean; hideSTARTTLS?: boolean; noSTARTTLS?: boolean } = {}) {
+    const logins: { user: string; secure: boolean }[] = []
+    const mails: { from: string; to: string[]; raw: string; secure: boolean }[] = []
+    const server = new SMTPServer({
+      secure: options.secure ?? false,
+      // hideSTARTTLS: 암호화를 할 수 있지만 알리지 않는 서버 · noSTARTTLS: 암호화를 아예 못 하는 서버
+      hideSTARTTLS: options.hideSTARTTLS ?? false,
+      disabledCommands: options.noSTARTTLS ? ['STARTTLS'] : [],
+      // 암호화하지 않은 연결의 로그인도 받는 서버로 둔다 — 그래도 우리 쪽이 비밀번호를 보내지 않는지 보려고
+      allowInsecureAuth: true,
+      authMethods: ['PLAIN', 'LOGIN'],
+      logger: false,
+      onAuth(auth, session, callback) {
+        logins.push({ user: auth.username ?? '', secure: session.secure })
+        if (auth.username === ACCOUNT.user && auth.password === ACCOUNT.pass) callback(null, { user: auth.username })
+        else callback(new Error('Username and Password not accepted'))
+      },
+      onData(stream, session, callback) {
+        const chunks: Buffer[] = []
+        stream.on('data', (chunk: Buffer) => chunks.push(chunk))
+        stream.on('end', () => {
+          const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : ''
+          mails.push({ from, to: session.envelope.rcptTo.map((rcpt) => rcpt.address), raw: Buffer.concat(chunks).toString('utf8'), secure: session.secure })
+          callback()
+        })
+      },
+    })
+    server.on('error', () => undefined)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.server.address() as AddressInfo
+    return { port, logins, mails, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
+  }
+
+  /** 운영 설정(config.ts → smtpTransport)에 시험 서버의 인증서만 받아들이게 한 것 */
+  const transport = (port: number, pass = ACCOUNT.pass, trustTestCert = true) => ({
+    ...smtpTransport({ host: '127.0.0.1', port, user: ACCOUNT.user, pass, from: ACCOUNT.user }),
+    ...(trustTestCert ? { tls: { rejectUnauthorized: false } } : {}),
+  })
+
+  it('587 꼴: 암호화로 올린 뒤에 로그인하고 보낸다', async () => {
+    const server = await mailServer()
+    await createSmtpMailer(transport(server.port), ACCOUNT.user, 'vmelabs@outlook.com').send('[ReelMotion] 시험 메일', '암호화 연결로 보냅니다. MARK-TLS-1')
+    await server.close()
+    expect(server.logins).toEqual([{ user: ACCOUNT.user, secure: true }])
+    expect(server.mails).toHaveLength(1)
+    expect(server.mails[0]).toMatchObject({ from: ACCOUNT.user, to: ['vmelabs@outlook.com'], secure: true })
+    expect(server.mails[0].raw).toContain('To: vmelabs@outlook.com')
+    // 본문은 base64 로 간다(한글이 깨지지 않게)
+    expect(Buffer.from(server.mails[0].raw.split(/\r?\n\r?\n/)[1].replace(/\s/g, ''), 'base64').toString('utf8')).toContain('MARK-TLS-1')
+  })
+
+  it('비밀번호가 틀리면 보내지 않고, 까닭을 알려 준다(비밀번호는 넣지 않고)', async () => {
+    const server = await mailServer()
+    const failure = await createSmtpMailer(transport(server.port, 'wrong-password'), ACCOUNT.user, 'vmelabs@outlook.com')
+      .send('제목', '본문')
+      .then(
+        () => null,
+        (error: Error) => error,
+      )
+    await server.close()
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure!.message).toMatch(/Invalid login|not accepted/)
+    expect(failure!.message).not.toContain('wrong-password')
+    expect(server.mails).toHaveLength(0)
+  })
+
+  it('서버가 암호화를 알리지 않아도 암호화를 청해 올린 뒤에 로그인한다', async () => {
+    const server = await mailServer({ hideSTARTTLS: true })
+    await createSmtpMailer(transport(server.port), ACCOUNT.user, 'vmelabs@outlook.com').send('제목', '본문')
+    await server.close()
+    expect(server.logins).toEqual([{ user: ACCOUNT.user, secure: true }])
+    expect(server.mails).toHaveLength(1)
+  })
+
+  it('서버가 암호화를 못 하면 그만둔다 — 비밀번호를 그냥 보내지 않는다', async () => {
+    const server = await mailServer({ noSTARTTLS: true })
+    const failed = await createSmtpMailer(transport(server.port), ACCOUNT.user, 'vmelabs@outlook.com')
+      .send('제목', '본문')
+      .then(
+        () => false,
+        () => true,
+      )
+    await server.close()
+    expect(failed).toBe(true)
+    expect(server.logins).toEqual([])
+    expect(server.mails).toHaveLength(0)
+  })
+
+  it('인증서를 믿을 수 없으면(스스로 서명한 것) 보내지 않는다 — 운영에서는 확인을 끄지 않는다', async () => {
+    const server = await mailServer()
+    const failure = await createSmtpMailer(transport(server.port, ACCOUNT.pass, false), ACCOUNT.user, 'vmelabs@outlook.com')
+      .send('제목', '본문')
+      .then(
+        () => null,
+        (error: Error) => error,
+      )
+    await server.close()
+    expect(failure).toBeInstanceOf(Error)
+    expect(server.logins).toEqual([])
+    expect(server.mails).toHaveLength(0)
+  })
+
+  it('465 꼴: 처음부터 암호화된 연결', async () => {
+    const server = await mailServer({ secure: true })
+    // smtpTransport 는 465 일 때만 처음부터 TLS 로 잇는다 — 시험 서버는 아무 포트나 쓰므로 그 설정을 그대로 만든다
+    const options = { ...smtpTransport({ host: '127.0.0.1', port: 465, user: ACCOUNT.user, pass: ACCOUNT.pass, from: ACCOUNT.user }), port: server.port, tls: { rejectUnauthorized: false } }
+    expect(options.secure).toBe(true)
+    await createSmtpMailer(options, ACCOUNT.user, 'vmelabs@outlook.com').send('[ReelMotion] 시험 메일', 'MARK-TLS-2')
+    await server.close()
+    expect(server.logins).toEqual([{ user: ACCOUNT.user, secure: true }])
+    expect(server.mails).toHaveLength(1)
   })
 })

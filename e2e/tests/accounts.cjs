@@ -24,6 +24,16 @@ needMedia(VIDEO)
   }
   const saved = (page, text) => page.waitForFunction((t) => document.querySelector('.ed-save')?.textContent === t, text, { timeout: 25000 })
 
+  // 가입이 막혔을 때 돌아오는 주소의 안내(한도 자체는 server/app/signup.test.ts 가 본다)
+  const limited = await device('limited')
+  await limited.page.goto(BASE + '/ko/account?login=signup_limited', { waitUntil: 'networkidle' })
+  await limited.page.waitForSelector('.account-dev')
+  ok('sign-up limit message', (await limited.page.locator('.account-note.is-error').innerText()).includes('새 계정이 너무 많이 만들어졌어요'))
+  await limited.page.goto(BASE + '/account?login=signup_paused', { waitUntil: 'networkidle' })
+  await limited.page.waitForSelector('.account-dev')
+  ok('sign-ups paused message', (await limited.page.locator('.account-note.is-error').innerText()).includes('New sign-ups are paused'))
+  await limited.context.close()
+
   // 기기 1: 로그인 → 머리에 동그라미 → 편집기에서 만들기 → 계정에도 저장
   const one = await device('d1')
   await devLogin(one.page, 'mina@example.com', 'Mina')

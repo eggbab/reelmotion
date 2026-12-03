@@ -60,6 +60,7 @@ function NumbersCard({ copy, lang, data }: Props & { data: AdminOverview }) {
           <dt>{copy.users}</dt>
           <dd>{data.users.total}</dd>
           <small>{fill(copy.newThisMonth, { n: data.users.thisMonth })}</small>
+          <small data-testid="signups-24h">{fill(copy.signups24h, { n: data.signups.last24h, max: data.signups.perDay.toLocaleString('en-US') })}</small>
         </div>
         <div>
           <dt>{copy.plans}</dt>
@@ -77,6 +78,11 @@ function NumbersCard({ copy, lang, data }: Props & { data: AdminOverview }) {
           <small>{data.exports.month}</small>
         </div>
       </dl>
+      {data.signups.paused && (
+        <p className="account-note is-error" role="status">
+          {copy.signupsPaused}
+        </p>
+      )}
       <ul className="admin-settings" aria-label={copy.settings}>
         <li className={settings.enforced ? 'is-on' : undefined}>{settings.enforced ? copy.limitsOn : copy.limitsOff}</li>
         <li className={settings.billing ? 'is-on' : undefined}>{settings.billing ? copy.billingOn : copy.billingOff}</li>

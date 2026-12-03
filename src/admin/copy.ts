@@ -23,6 +23,9 @@ export type AdminCopy = {
   numbers: string
   users: string
   newThisMonth: string
+  /** 가입 남용 막기(server/app/signup.ts): 지난 24시간 가입 수와 하루 한도 · 한도에 닿아 새 가입이 닫혔을 때 */
+  signups24h: string
+  signupsPaused: string
   plans: string
   exportsThisMonth: string
   settings: string
@@ -140,6 +143,8 @@ export const ADMIN_COPY: Record<Lang, AdminCopy> = {
     numbers: '숫자',
     users: '가입자',
     newThisMonth: '이번 달 새로 {n}명',
+    signups24h: '지난 24시간 {n}명 (하루 한도 {max}명)',
+    signupsPaused: '하루 가입 한도에 닿아 새 가입이 닫혀 있어요. 사람이 몰린 것이면 SIGNUP_PER_DAY 를 올리세요.',
     plans: '요금제',
     exportsThisMonth: '이번 달 내보내기',
     settings: '설정',
@@ -284,6 +289,8 @@ export const ADMIN_COPY: Record<Lang, AdminCopy> = {
     numbers: 'Numbers',
     users: 'Members',
     newThisMonth: '{n} new this month',
+    signups24h: '{n} in the last 24 hours (daily cap {max})',
+    signupsPaused: 'The daily sign-up cap was reached, so new sign-ups are closed. If this is real demand, raise SIGNUP_PER_DAY.',
     plans: 'Plans',
     exportsThisMonth: 'Exports this month',
     settings: 'Settings',
@@ -428,6 +435,8 @@ export const ADMIN_COPY: Record<Lang, AdminCopy> = {
     numbers: '数字',
     users: '会員',
     newThisMonth: '今月の新規 {n}人',
+    signups24h: '直近24時間 {n}人(1日の上限 {max}人)',
+    signupsPaused: '1日の登録上限に達したため、新規登録を止めています。本当に人が集まっているなら SIGNUP_PER_DAY を上げてください。',
     plans: 'プラン',
     exportsThisMonth: '今月の書き出し',
     settings: '設定',

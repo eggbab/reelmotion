@@ -29,6 +29,7 @@ import type { Db, UserRow } from './db'
 import { LoginError, pkcePair } from './google'
 import type { GoogleClaims, GoogleClient } from './google'
 import { SESSION_COOKIE, SESSION_DAYS, createSession, deleteSession, newToken, sessionUser } from './sessions'
+import { createSignupGate, signupPausedMail } from './signup'
 import type { Mailer, WatchStatus } from './watch'
 
 /**
@@ -48,6 +49,9 @@ export type AppConfig = {
   connector?: boolean
   /** 문의하기: 한 곳(IP)에서 10분에 받는 수(기본 5 — inbox.ts) */
   contactLimit?: number
+  /** 가입 남용 막기(signup.ts): 한 곳(IP)에서·모두 합쳐 24시간에 만들 수 있는 새 계정 수(기본 10·1000) */
+  signupPerVisitor?: number
+  signupPerDay?: number
 }
 
 type Env = { Variables: { user: UserRow | null; token: string | null } }
@@ -84,6 +88,8 @@ export const ASSIST_WAITING = 3
 
 export const MAX_PROJECT_BYTES = 1_000_000
 export const MAX_PROJECTS = 500
+/** 계정 하나가 서버에 두는 작업을 모두 합친 크기. 보통 작업은 수십 KB 라 넉넉하다 — 계정 몇 개로 저장 공간을 채우지 못하게 묶는다. */
+export const MAX_ACCOUNT_BYTES = 100_000_000
 const LOGIN_WINDOW = 10 * 60 * 1000
 
 export { effectivePlan }
@@ -106,9 +112,16 @@ function sameSite(origin: string, c: Context, config: AppConfig): boolean {
   }
 }
 
-function upsertUser(db: Db, claims: GoogleClaims | { email: string; name: string; sub: null }, now: number): UserRow {
+type Claims = GoogleClaims | { email: string; name: string; sub: null }
+
+/** 이 사람의 계정(구글 고유번호가 먼저, 없으면 메일). 없으면 새로 가입하는 사람이다. */
+function findUser(db: Db, claims: Claims): UserRow | undefined {
   const bySub = claims.sub ? (db.prepare('select * from users where google_sub = ?').get(claims.sub) as UserRow | undefined) : undefined
-  const existing = bySub ?? (db.prepare('select * from users where email = ?').get(claims.email) as UserRow | undefined)
+  return bySub ?? (db.prepare('select * from users where email = ?').get(claims.email) as UserRow | undefined)
+}
+
+function upsertUser(db: Db, claims: Claims, now: number): UserRow {
+  const existing = findUser(db, claims)
   if (existing) {
     db.prepare('update users set email = ?, name = ?, google_sub = coalesce(?, google_sub) where id = ?').run(claims.email, claims.name || existing.name, claims.sub, existing.id)
     return db.prepare('select * from users where id = ?').get(existing.id) as UserRow
@@ -144,6 +157,19 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     c.set('user', token ? sessionUser(db, token, now()) : null)
     await next()
     c.header('Cache-Control', 'no-store')
+  })
+
+  // 가입 남용 막기(signup.ts): 새 계정을 만들 때만 센다. 닫히면 운영자에게 알린다(숫자만).
+  const signups = createSignupGate({
+    db,
+    now,
+    perVisitor: config.signupPerVisitor,
+    perDay: config.signupPerDay,
+    onPaused: (count) => {
+      const mail = signupPausedMail(count, config.signupPerDay ?? signups.perDay)
+      console.log(`signups paused: ${count} in the last 24 hours`)
+      if (mailer) void mailer.send(mail.subject, mail.text).catch((error: unknown) => console.error('signup alert failed:', error instanceof Error ? error.message : error))
+    },
   })
 
   const adminEmails = new Set((admin?.emails ?? []).map((email) => email.trim().toLowerCase()))
@@ -244,6 +270,11 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     if (!google || !row || !code || row.created_at < now() - LOGIN_WINDOW) return back('failed')
     try {
       const claims = await google.signIn(code, row.verifier, row.nonce)
+      // 새로 가입하는 사람이면 한도를 본다(이미 있는 계정의 로그인은 그대로)
+      if (!findUser(db, claims)) {
+        const verdict = signups.allow(visitorOf(c))
+        if (verdict !== 'ok') return back(verdict === 'visitor' ? 'signup_limited' : 'signup_paused')
+      }
       startSession(c, upsertUser(db, claims, now()).id)
       return c.redirect(next, 302)
     } catch (error) {
@@ -257,7 +288,12 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     const body = (await c.req.json().catch(() => null)) as { email?: unknown; name?: unknown } | null
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : ''
     if (!/^[^@\s]+@[^@\s]+$/.test(email)) return c.json({ error: 'bad_email' }, 400)
-    const user = upsertUser(db, { email, name: typeof body?.name === 'string' ? body.name.slice(0, 100) : '', sub: null }, now())
+    const claims: Claims = { email, name: typeof body?.name === 'string' ? body.name.slice(0, 100) : '', sub: null }
+    if (!findUser(db, claims)) {
+      const verdict = signups.allow(visitorOf(c))
+      if (verdict !== 'ok') return c.json({ error: verdict === 'visitor' ? 'signup_limited' : 'signup_paused' }, 429)
+    }
+    const user = upsertUser(db, claims, now())
     startSession(c, user.id)
     return c.json({ user: publicUser(user, now()) })
   })
@@ -267,7 +303,6 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     return c.json({ ok: true })
   })
 
-  /** 탈퇴: 계정과 서버에 둔 작업·세션·사용량을 모두 지운다(바로, 되돌릴 수 없다). */
   /** 내 정보 내려받기(export-data.ts): 한 파일(JSON)로, 작업은 하나씩 흘려 보낸다 */
   app.get('/me/export', requireUser, (c) => {
     const chunks = accountExport(db, userOf(c), now())
@@ -282,6 +317,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     return c.body(stream, 200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${exportFileName(now())}"` })
   })
 
+  /** 탈퇴: 계정과 서버에 둔 작업·세션·사용량을 모두 지운다(바로, 되돌릴 수 없다). */
   app.delete('/account', requireUser, (c) => {
     const user = userOf(c)
     endSession(c)
@@ -314,15 +350,16 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     const record = { ...project, hasMedia: false, owner: user.id }
     const stored = db.prepare('select updated_at, data from projects where user_id = ? and id = ?').get(user.id, project.id) as { updated_at: number; data: string } | undefined
     if (stored && stored.updated_at > project.updatedAt) return c.json({ error: 'stale', project: JSON.parse(stored.data) }, 409)
-    if (!stored) {
-      const { count } = db.prepare('select count(*) as count from projects where user_id = ?').get(user.id) as { count: number }
-      if (count >= MAX_PROJECTS) return c.json({ error: 'too_many' }, 409)
-    }
+    const data = JSON.stringify(record)
+    // 계정에 둘 수 있는 만큼만: 작업 수와, 모두 합친 크기(이 작업의 옛 판은 빼고 센다). 화면은 「자리가 찼어요」로 안내한다.
+    const used = db.prepare('select count(*) as count, coalesce(sum(length(data)), 0) as bytes from projects where user_id = ? and id != ?').get(user.id, project.id) as { count: number; bytes: number }
+    if (!stored && used.count >= MAX_PROJECTS) return c.json({ error: 'too_many' }, 409)
+    if (used.bytes + data.length > MAX_ACCOUNT_BYTES) return c.json({ error: 'storage_full' }, 409)
     db.prepare('insert into projects (user_id, id, updated_at, data) values (?, ?, ?, ?) on conflict(user_id, id) do update set updated_at = excluded.updated_at, data = excluded.data').run(
       user.id,
       project.id,
       project.updatedAt,
-      JSON.stringify(record),
+      data,
     )
     return c.json({ ok: true })
   })
@@ -487,6 +524,7 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
       backups: listBackups(admin?.backupDir ?? null),
       alerts: { email: admin?.alerts.email ?? null, mail: admin?.alerts.mail ?? false },
       messages: { open: inbox.open() },
+      signups: { last24h: signups.last24h(), perDay: signups.perDay, paused: signups.paused() },
       settings: { enforced: config.enforcePlans === true, billing: billing !== null, googleLogin: google !== null, connector: config.connector ?? true },
     }),
   )

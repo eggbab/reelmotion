@@ -1299,6 +1299,11 @@
   text-align: center;
 }
 
+/* 창이 열리면 초점이 창 자체에 온다(src/a11y/dialogFocus.ts) — 그 테두리는 그리지 않는다 */
+.dialog:focus {
+  outline: none;
+}
+
 .dialog h2 {
   margin: 0;
   font: 600 18px/1.4 var(--font);
