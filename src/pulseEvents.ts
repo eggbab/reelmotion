@@ -11,6 +11,8 @@ export const CLIENT_EVENTS = [
   'draft_opened',
   'transcribe_ok',
   'transcribe_failed',
+  'transcribe_empty',
+  'transcribe_busy',
   'audio_whole_file',
   'graphics_made',
   'subtitles_downloaded',

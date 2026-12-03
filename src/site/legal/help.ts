@@ -121,7 +121,7 @@ export const HELP: LegalDocs = {
         blocks: [
           {
             list: [
-              '받아쓰기 서버가 바쁘다고 하면: 잠시 뒤 다시 누르거나 「받아쓰는 곳」을 이 브라우저로 바꾸세요.',
+              '받아쓰기 서버가 바쁘다고 하면: 편집기가 차례를 기다렸다가 스스로 다시 보내요(5분까지). 기다리지 않으려면 「그만두기」를 누르고 「받아쓰는 곳」을 이 브라우저로 바꾸세요.',
               '10분이 넘는 영상: 서버가 나눠서 차례로 받아 적어 조금 더 걸려요. 중간에 멈추면 다시 누르세요.',
               '내보내기가 안 되면: 컴퓨터의 최신 크롬이나 엣지로 해 보세요.',
               '내보내기가 막히면: 창에 나온 까닭(로그인·영상 길이·한 달 횟수)을 보고 {account}에서 요금제를 확인하세요.',
@@ -245,7 +245,7 @@ export const HELP: LegalDocs = {
         blocks: [
           {
             list: [
-              'The speech server is busy: try again in a moment, or switch “Transcribe with” to this browser.',
+              'The speech server is busy: the editor waits for a turn and sends the sound again by itself, for up to 5 minutes. To stop waiting, press “Cancel” and switch “Transcribe with” to this browser.',
               'Videos over 10 minutes: the server transcribes them in parts, one after another, so it takes a little longer. If it stops partway, press it again.',
               'Export does not work: try a recent Chrome or Edge on a computer.',
               'Export is blocked: read the reason in the window (login, video length or monthly exports) and check your plan in {account}.',
@@ -369,7 +369,7 @@ export const HELP: LegalDocs = {
         blocks: [
           {
             list: [
-              '書き起こしサーバーが混み合っているとき: 少し待ってからもう一度押すか、「書き起こす場所」をこのブラウザに変えてください。',
+              '書き起こしサーバーが混み合っているとき: エディターが順番を待って、自動で送り直します(5分まで)。待たないときは「やめる」を押して、「書き起こす場所」をこのブラウザに変えてください。',
               '10分を超える動画: サーバーが分けて順に書き起こすため、少し長くかかります。途中で止まったら、もう一度押してください。',
               '書き出しができないとき: パソコンの最新の Chrome か Edge でお試しください。',
               '書き出しが止められたとき: 画面に出た理由(ログイン・動画の長さ・月の回数)を見て、{account}でプランを確認してください。',

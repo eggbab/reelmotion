@@ -25,7 +25,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .audio import SAMPLE_RATE, AudioError, parse_wav
+from .audio import SAMPLE_RATE, AudioError, is_silent, parse_wav
 from .engine import LANGUAGE_NAMES, Engine
 
 log = logging.getLogger("reelmotion_asr")
@@ -140,10 +140,21 @@ def create_app(engine: Engine, settings: Settings = Settings(), load_in_backgrou
             return refuse("gone", 499)
         return body
 
-    async def health(_: Request) -> JSONResponse:
+    def has_room(visitor: Optional[str]) -> bool:
+        """지금 이 방문자의 새 요청을 받을 자리가 있는가: 줄, 받는 중인 요청, 이 방문자의 몫. counter_lock 을 쥐고 부른다."""
+        if open_now["waiting"] >= settings.max_waiting or open_now["uploads"] >= settings.upload_slots:
+            return False
+        return visitor is None or visitors.get(visitor, 0) < settings.per_visitor
+
+    async def health(request: Request) -> JSONResponse:
+        # room: 묻는 방문자가 지금 소리를 보내면 받을 자리가 있는가. 편집기는 이것을 먼저 묻고, 자리가 있을 때만 소리를 올린다 —
+        # 자리가 없는데 큰 본문(10분에 19MB)을 되풀이해 올리지 않게. 묻는 것만으로는 자리를 잡지 않는다(그 사이 남이 먼저 설 수 있다).
+        with counter_lock:
+            room = bool(state["ready"]) and has_room(visitor_key(request.headers.get("x-real-ip")))
         return JSONResponse(
             {
                 "ready": state["ready"],
+                "room": room,
                 "engine": "qwen3-asr",
                 "model": engine.name,
                 "device": engine.device,
@@ -173,11 +184,9 @@ def create_app(engine: Engine, settings: Settings = Settings(), load_in_backgrou
         # 본문을 읽기 전에 자리부터: 줄, 받는 중인 요청, 이 방문자의 몫. 방문자의 자리는 요청이 끝날 때까지 쥔다.
         visitor = visitor_key(request.headers.get("x-real-ip"))
         with counter_lock:
-            if open_now["waiting"] >= settings.max_waiting or open_now["uploads"] >= settings.upload_slots:
+            if not has_room(visitor):
                 return busy()
             if visitor is not None:
-                if visitors.get(visitor, 0) >= settings.per_visitor:
-                    return busy()
                 visitors[visitor] = visitors.get(visitor, 0) + 1
             open_now["uploads"] += 1
         try:
@@ -197,6 +206,11 @@ def create_app(engine: Engine, settings: Settings = Settings(), load_in_backgrou
             duration = samples.size / SAMPLE_RATE
             if duration > settings.max_seconds:
                 return too_long()
+            if is_silent(samples):
+                # 말소리가 없으면 모델에 묻지 않고(줄도 서지 않고) 빈 글로 답한다 — 모델은 조용한 소리에도 말을 지어낸다.
+                # 이 계산은 10분짜리에 0.2초쯤 걸린다(2026-12-03 실측, 잠깐 쓰는 메모리 16MB). 풀기(parse_wav)처럼 여기서 바로 한다 —
+                # 따로 돌리면 그동안 이 소리를 쥔 요청이 「받는 중」에도 「줄」에도 세어지지 않아 메모리 한도가 풀린다.
+                return JSONResponse({"language": "" if language == "auto" else language, "text": "", "tokens": [], "duration": round(duration, 3), "engine": "qwen3-asr"})
 
             # 받는 동안 줄이 찼을 수 있다 — 다시 보고 선다.
             with counter_lock:

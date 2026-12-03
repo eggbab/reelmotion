@@ -1,4 +1,5 @@
-// 받아쓰기 서버가 스스로 지키는 것을 실제 스택(웹 서버를 거쳐)에서. 브라우저 없이 요청만 보낸다 — 모델은 1초짜리 조용한 소리 몇 번만 돈다.
+// 받아쓰기 서버가 스스로 지키는 것을 실제 스택(웹 서버를 거쳐)에서. 브라우저 없이 요청만 보낸다. 보내는 소리는 1초짜리 무음이다 —
+// 서버는 말이 없는 소리를 모델에 묻지 않고 빈 글로 답한다(모델이 실제로 받아 적는 것은 said 시험이 본다).
 //   node e2e/tests/speech.cjs
 // 방문자 주소는 x-forwarded-for 로 흉내 낸다(시험은 웹 서버가 믿는 안쪽 주소에서 보내므로 그 값이 방문자 주소가 된다 — connect-limits 와 같다).
 const { BASE } = require('../env.cjs')
@@ -54,6 +55,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const mine = await send(wav(1))
   const heard = await mine.json()
   ok('2 the editor’s kind of request is transcribed', mine.status === 200 && heard.duration === 1 && Array.isArray(heard.tokens), `${mine.status} ${JSON.stringify(heard).slice(0, 80)}`)
+  ok('2 silence comes back as no words at all — the model is not asked to invent any', heard.text === '' && heard.tokens.length === 0, JSON.stringify(heard).slice(0, 120))
   ok('2 a tool without a browser (no Origin) is accepted', (await send(wav(1), { 'content-type': 'audio/wav' })).status === 200)
   const other = await send(wav(1), { ...EDITOR, origin: 'https://evil.example' })
   ok('3 a request opened by another site is refused', other.status === 403 && (await other.json()).error === 'cross_site', String(other.status))

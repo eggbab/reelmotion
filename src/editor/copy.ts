@@ -46,6 +46,8 @@ export type EditorCopy = {
     serverNote: string
     uploading: string
     serverListening: string
+    /** 서버가 바빠 차례를 기다리는 동안 */
+    serverWaiting: string
     busy: string
     tooLong: string
     firstTime: string
@@ -240,7 +242,8 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
       serverNote: 'Only the sound is sent to the ReelMotion speech server to be written down, and it is not kept. Your video stays here.',
       uploading: 'Sending the sound…',
       serverListening: 'The server is listening…',
-      busy: 'The speech server is busy. Try again in a moment, or transcribe in this browser.',
+      serverWaiting: 'The speech server is busy. Waiting for a turn…',
+      busy: 'The speech server stayed busy. Try again in a moment, or transcribe in this browser.',
       tooLong: 'The speech server takes up to {min} minutes of audio. Transcribe in this browser instead.',
       firstTime: 'The first time downloads about {mb} MB. Your video never leaves this browser.',
       noSpeech: 'No speech was found. You can type the script below instead.',
@@ -423,7 +426,8 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
       serverNote: '소리만 ReelMotion 받아쓰기 서버로 보내 받아 적고, 서버에 남기지 않아요. 영상은 보내지 않아요.',
       uploading: '소리를 보내는 중…',
       serverListening: '서버가 듣는 중…',
-      busy: '받아쓰기 서버가 바빠요. 잠시 뒤 다시 누르거나 이 브라우저에서 받아 적어 주세요.',
+      serverWaiting: '받아쓰기 서버가 바빠서 차례를 기다리는 중…',
+      busy: '받아쓰기 서버가 계속 바빠요. 잠시 뒤 다시 누르거나 이 브라우저에서 받아 적어 주세요.',
       tooLong: '받아쓰기 서버는 소리 {min}분까지 받아요. 이 브라우저에서 받아 적어 주세요.',
       firstTime: '처음 한 번 약 {mb}MB를 내려받아요. 영상은 이 브라우저 밖으로 나가지 않아요.',
       noSpeech: '말소리를 찾지 못했어요. 아래에 대본을 직접 적어도 돼요.',
@@ -606,7 +610,8 @@ export const EDITOR_COPY: Record<Lang, EditorCopy> = {
       serverNote: '音声だけを ReelMotion の書き起こしサーバーに送り、サーバーには残しません。動画は送りません。',
       uploading: '音声を送っています…',
       serverListening: 'サーバーが聞き取り中…',
-      busy: '書き起こしサーバーが混み合っています。少し待つか、このブラウザで書き起こしてください。',
+      serverWaiting: '書き起こしサーバーが混み合っています。順番を待っています…',
+      busy: '書き起こしサーバーの混雑が続いています。少し待つか、このブラウザで書き起こしてください。',
       tooLong: '書き起こしサーバーは音声 {min} 分までです。このブラウザで書き起こしてください。',
       firstTime: '初回のみ約 {mb}MB をダウンロードします。動画はこのブラウザの外に出ません。',
       noSpeech: '話し声が見つかりませんでした。下に台本を入力してもかまいません。',

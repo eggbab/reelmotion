@@ -101,6 +101,52 @@ def test_requests_without_a_visitor_address_share_only_the_total_limit():
     assert results == [200, 200, 200]
 
 
+# ── 자리가 있는지 먼저 묻기 ──
+# 편집기는 소리(10분에 19MB)를 올리기 전에 상태 주소에 자리가 있는지 묻는다 — 자리가 없는데 되풀이해 올리지 않게(src/speech/server.ts).
+
+
+def test_health_says_whether_there_is_room():
+    engine = FakeEngine(delay=0.6)
+    c = client(engine, Settings(max_waiting=1))
+    assert c.get("/api/asr/health").json()["room"] is True
+    first = threading.Thread(target=lambda: send(c, wav_bytes()))
+    first.start()
+    time.sleep(0.2)
+    # 줄이 찼다
+    answer = c.get("/api/asr/health")
+    assert answer.status_code == 200
+    assert answer.json()["room"] is False
+    first.join()
+    # 끝나면 자리가 돌아온다
+    assert c.get("/api/asr/health").json()["room"] is True
+
+
+def test_room_counts_the_visitors_own_share():
+    engine = FakeEngine(delay=0.6)
+    c = client(engine, Settings(max_waiting=8, per_visitor=1))
+    first = threading.Thread(target=lambda: send(c, wav_bytes(), **{"x-real-ip": "203.0.113.7"}))
+    first.start()
+    time.sleep(0.2)
+    # 제 몫을 다 쓴 방문자에게는 자리가 없고, 다른 방문자에게는 있다
+    assert c.get("/api/asr/health", headers={"x-real-ip": "203.0.113.7"}).json()["room"] is False
+    assert c.get("/api/asr/health", headers={"x-real-ip": "198.51.100.9"}).json()["room"] is True
+    first.join()
+    assert c.get("/api/asr/health", headers={"x-real-ip": "203.0.113.7"}).json()["room"] is True
+
+
+def test_no_room_while_the_model_is_not_ready():
+    answer = client(FakeEngine(fail_load=True)).get("/api/asr/health")
+    assert answer.status_code == 503
+    assert answer.json()["room"] is False
+
+
+def test_asking_about_room_takes_no_place():
+    c = client(settings=Settings(max_waiting=1, per_visitor=1))
+    for _ in range(30):
+        assert c.get("/api/asr/health", headers={"x-real-ip": "203.0.113.7"}).json()["room"] is True
+    assert send(c, wav_bytes(), **{"x-real-ip": "203.0.113.7"}).status_code == 200
+
+
 # ── 본문을 받기 전에, 받는 동안 ──
 
 

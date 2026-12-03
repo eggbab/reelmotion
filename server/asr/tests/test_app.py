@@ -9,10 +9,13 @@ from starlette.testclient import TestClient
 from reelmotion_asr.app import Settings, create_app
 from reelmotion_asr.engine import Token, Transcript, language_code
 
+from .sounds import talk
+
 
 def wav_bytes(seconds: float = 1.0, rate: int = 16000, channels: int = 1, width: int = 2) -> bytes:
+    """말처럼 크기가 오르내리는 소리의 WAV. 고른 소리는 서버가 「말이 없다」고 보고 모델에 묻지 않는다(audio.is_silent)."""
     frames = int(seconds * rate)
-    data = (np.sin(np.linspace(0, 200, frames * channels)) * 8000).astype("<i2").tobytes()
+    data = (talk(frames * channels / 16000, 0.25) * 32767).astype("<i2").tobytes()
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as writer:
         writer.setnchannels(channels)

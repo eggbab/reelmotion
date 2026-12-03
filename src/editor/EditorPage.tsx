@@ -394,6 +394,8 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const serial = useRef(nextSerial(initial.graphics))
   const run = useRef(0)
+  /** 하고 있는 받아쓰기를 멈추는 신호(다른 영상을 고르거나 「그만두기」) */
+  const listenAbort = useRef<AbortController | null>(null)
   const exportAbort = useRef<AbortController | null>(null)
   const touch = () => setTouched(true)
 
@@ -569,6 +571,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
   const openFile = (file: File | undefined) => {
     if (!file || !file.type.startsWith('video/')) return
     run.current += 1
+    stopListening()
     toTop()
     pulse('video_added')
     setSource({ kind: 'file', file })
@@ -595,6 +598,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
 
   const openSample = (clip: ClipId) => {
     run.current += 1
+    stopListening()
     toTop()
     pulse('sample_opened')
     const next: Source = { kind: 'sample', clip }
@@ -609,10 +613,25 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
     setSpeech({ stage: 'idle' })
   }
 
+  /** 하고 있던 받아쓰기를 멈춘다: 서버로 보낸 요청·차례 기다리기·브라우저 안의 모델 */
+  const stopListening = () => {
+    listenAbort.current?.abort()
+    listenAbort.current = null
+  }
+  const cancelListen = () => {
+    run.current += 1
+    stopListening()
+    setSpeech({ stage: 'idle' })
+  }
+
   const listen = async () => {
     if (!source) return
     const mine = ++run.current
     const current = () => run.current === mine
+    stopListening()
+    const controller = new AbortController()
+    listenAbort.current = controller
+    const { signal } = controller
     try {
       const blob = await sourceBlob(source)
       const language = speechLanguage === 'auto' ? null : (speechLanguage as 'en' | 'ko' | 'ja')
@@ -621,11 +640,12 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
       const onWholeFile = () => pulse('audio_whole_file')
       const result =
         engine === 'server'
-          ? await transcribeOnServer(blob, { language, onProgress, maxSeconds: server?.maxSeconds, onWholeFile })
-          : await transcribe(blob, { quality: engine, language, onProgress, onWholeFile })
+          ? await transcribeOnServer(blob, { language, onProgress, maxSeconds: server?.maxSeconds, onWholeFile, signal })
+          : await transcribe(blob, { quality: engine, language, onProgress, onWholeFile, signal })
       if (!current()) return
       if (result.length === 0) {
-        pulse('transcribe_failed')
+        // 말이 없는 영상은 고장이 아니다 — 따로 센다(말이 있는 영상을 「말 없음」으로 거르고 있지 않은지 운영자가 이 숫자로 본다)
+        pulse('transcribe_empty')
         setSpeech({ stage: 'failed', reason: 'empty' })
         return
       }
@@ -637,7 +657,8 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
       touch()
     } catch (error) {
       if (!current()) return
-      pulse('transcribe_failed')
+      // 서버에 끝내 자리가 나지 않은 것은 따로 센다(자리가 모자란지 운영자가 본다)
+      pulse(error instanceof ServerBusyError ? 'transcribe_busy' : 'transcribe_failed')
       // 소리가 없는 영상·서버가 바쁨·너무 긴 영상은 고장이 아니다. 그 밖의 까닭은 운영자가 알 수 있게 알린다.
       if (!(error instanceof NoAudioError) && !(error instanceof ServerBusyError) && !(error instanceof ServerTooLongError)) reportError(error)
       if (error instanceof ServerTooLongError) setSpeech({ stage: 'failed', reason: 'tooLong', maxSeconds: error.maxSeconds })
@@ -1218,6 +1239,7 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
                   setEngineChosen(true)
                 }}
                 onListen={() => void listen()}
+                onCancelListen={cancelListen}
                 hasGraphics={graphics.length > 0}
                 canMake={words.length > 0}
                 onMake={makeGraphics}
@@ -1428,6 +1450,8 @@ type TranscriptProps = {
   server: SpeechServer | null
   onEngine: (value: SpeechEngine) => void
   onListen: () => void
+  /** 하고 있는 받아쓰기를 그만둔다 */
+  onCancelListen: () => void
   hasGraphics: boolean
   canMake: boolean
   onMake: () => void
@@ -1438,7 +1462,7 @@ type TranscriptProps = {
 
 function TranscriptPanel(p: TranscriptProps) {
   const t = p.copy.transcript
-  const busy = ['decoding', 'download', 'listening', 'uploading', 'serverListening'].includes(p.speech.stage)
+  const busy = ['decoding', 'download', 'listening', 'uploading', 'serverListening', 'serverWaiting'].includes(p.speech.stage)
   const message = (() => {
     switch (p.speech.stage) {
       case 'idle':
@@ -1455,6 +1479,8 @@ function TranscriptPanel(p: TranscriptProps) {
         return p.speech.part ? `${t.uploading} (${p.speech.part.index}/${p.speech.part.count})` : t.uploading
       case 'serverListening':
         return p.speech.part ? `${t.serverListening} (${p.speech.part.index}/${p.speech.part.count})` : t.serverListening
+      case 'serverWaiting':
+        return p.speech.part ? `${t.serverWaiting} (${p.speech.part.index}/${p.speech.part.count})` : t.serverWaiting
       case 'done':
         return fill(t.done, { n: p.speech.count })
       case 'failed':
@@ -1468,6 +1494,11 @@ function TranscriptPanel(p: TranscriptProps) {
         <button type="button" className="btn-outline" disabled={!p.canListen || busy} onClick={p.onListen}>
           {t.listen}
         </button>
+        {busy && (
+          <button type="button" className="btn-text" onClick={p.onCancelListen}>
+            {p.copy.cancel}
+          </button>
+        )}
         <label className="mini-select">
           {t.language}
           <select value={p.speechLanguage} disabled={busy} onChange={(e) => p.onSpeechLanguage(e.target.value)}>
