@@ -108,6 +108,10 @@ services:
       ASR_DEVICE: auto
       ASR_MAX_SECONDS: "600"
       ASR_MAX_WAITING: "4"
+      # 한 방문자가 한꺼번에 열어 둘 수 있는 요청 수(나머지는 「바쁨」). 편집기는 조각을 하나씩 보내므로 2 는 창 둘이다.
+      ASR_PER_VISITOR: "2"
+      # 우리 사이트의 주소. 브라우저가 붙인 출처가 이것과 다르면(다른 사이트가 연 요청) 받지 않는다. 비면 요청의 Host 와 견준다.
+      SITE_ORIGIN: ${SITE_ORIGIN:-}
     volumes:
       - asr-models:/models
     # CPU 에서는 bfloat16 이 기본이라 약 1GB 를 쓴다(float32 로 바꾸면 약 7.3GB — engine.py 의 pick_dtype).

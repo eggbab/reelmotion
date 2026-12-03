@@ -97,9 +97,10 @@ export default defineConfig({
   define: { __RM_BUILD__: JSON.stringify(buildId) },
   // 받아쓰기 서버(server/asr, Qwen3-ASR)를 같은 주소로 부른다. 서버가 꺼져 있으면 편집기는 브라우저 받아쓰기를 쓴다.
   // 앱 서버(server/app, 로그인·작업 저장)는 /api 의 나머지. 둘 다 꺼져 있어도 편집기는 돈다(계정 기능만 숨는다).
+  // 넘길 때 Host 는 그대로 둔다: 두 서버 모두 브라우저가 붙인 출처(Origin)가 Host 와 같은지 보고 다른 사이트의 요청을 막는다.
   server: {
     headers: isolationHeaders,
-    proxy: { '/api/asr': { target: 'http://127.0.0.1:8008', changeOrigin: true }, '/api': { target: 'http://127.0.0.1:8787' } },
+    proxy: { '/api/asr': { target: 'http://127.0.0.1:8008' }, '/api': { target: 'http://127.0.0.1:8787' } },
   },
   preview: { headers: isolationHeaders },
   worker: { format: 'es', plugins: () => [thirdPartyNotices(false)] },

@@ -97,3 +97,28 @@ describe('컨테이너(deploy/compose.yml)', () => {
     for (const name of ['app', 'asr', 'assist']) expect(base[name], name).toMatch(/^ {4}mem_limit: \d+[mg]$/m)
   })
 })
+
+describe('받아쓰기 서버(server/asr)가 스스로 지키는 것', () => {
+  const base = services('deploy/compose.yml')
+
+  it('우리 사이트 주소(SITE_ORIGIN)를 받는다 — 다른 사이트가 연 요청을 가르는 데 쓴다. 한 방문자의 몫도 적혀 있다', () => {
+    expect(base.asr).toMatch(/^ {6}SITE_ORIGIN: \$\{SITE_ORIGIN:-\}$/m)
+    expect(base.asr).toMatch(/^ {6}ASR_PER_VISITOR: "\d+"$/m)
+    // 앞의 웹 서버가 방문자 주소를 넘긴다(그 값으로 한 방문자의 몫을 센다)
+    expect(read('deploy/Caddyfile')).toMatch(/handle \/api\/asr\/\* \{[\s\S]*?reverse_proxy [^\n]*\{\s*import visitor/)
+  })
+
+  it('모델은 판(커밋)을 못박아 받는다 — 이름만으로 받으면 올린 쪽이 바꾼 파일이 온다', () => {
+    const engine = read('server/asr/reelmotion_asr/engine.py')
+    const app = read('server/asr/reelmotion_asr/app.py')
+    const defaults = [...app.matchAll(/os\.environ\.get\("ASR_(?:MODEL|ALIGNER)", "([^"]+)"\)/g)].map((match) => match[1])
+    expect(defaults.sort()).toEqual(['Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ForcedAligner-0.6B'])
+    for (const model of defaults) expect(engine, model).toMatch(new RegExp(`"${model}": "[0-9a-f]{40}"`))
+    // 설정 파일이 다른 모델을 고르면 그 모델의 판도 함께 적어야 한다(지금은 고르지 않는다)
+    for (const path of ['deploy/compose.yml', 'deploy/compose.gpu.yml']) expect(read(path), path).not.toMatch(/ASR_MODEL:|ASR_ALIGNER:/)
+  })
+
+  it('개발 서버(vite)가 받아쓰기 서버로 넘길 때 Host 를 바꾸지 않는다 — 바꾸면 우리 화면의 요청이 「다른 사이트」로 보여 막힌다', () => {
+    expect(read('vite.config.ts')).not.toMatch(/changeOrigin/)
+  })
+})
