@@ -1,7 +1,105 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지 그대로 적어 둔다 — 규칙을 바꾸면 여기서 달라진 것을 보고 좋아졌는지 판단한다 1`] = `
+exports[`평범한 대본 60개로 재는 자동 배치 > 무엇이 나오는지 그대로 적어 둔다 — 규칙을 바꾸면 여기서 달라진 것을 보고 좋아졌는지 판단한다 1`] = `
 {
+  "en-beauty": [
+    {
+      "kind": "title",
+      "text": "This is the morning routine that finally stopped my skin from freaking out",
+    },
+    {
+      "items": [
+        "just water",
+        "a vitamin C serum",
+        "a basic moisturizer",
+        "sunscreen",
+      ],
+      "kind": "list",
+      "title": "",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "step routine",
+      "prefix": "",
+      "suffix": "",
+      "value": 10,
+    },
+  ],
+  "en-bookreview": [
+    {
+      "kind": "title",
+      "text": "I just finished Four Thousand Weeks by Oliver Burkeman",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "weeks",
+      "prefix": "",
+      "suffix": "",
+      "value": 4000,
+    },
+  ],
+  "en-business": [
+    {
+      "kind": "lowerThird",
+      "name": "Priya Nair",
+      "role": "co-founder and CEO of Loopwell",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "revenue grew",
+      "prefix": "",
+      "suffix": "%",
+      "value": 42,
+    },
+    {
+      "decimals": 1,
+      "kind": "stat",
+      "label": "",
+      "prefix": "$",
+      "suffix": "M",
+      "value": 3.5,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "people",
+      "prefix": "9 → ",
+      "suffix": "",
+      "value": 16,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "Churn went up in August",
+      "prefix": "",
+      "suffix": "%",
+      "value": 4,
+    },
+  ],
+  "en-career": [
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "Tell me about yourself",
+    },
+    {
+      "items": [
+        "where you are now",
+        "go back and pick the one or two experiences",
+        "why you're excited about this job specifically",
+      ],
+      "kind": "list",
+      "title": "",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "So, yeah, that's me.",
+    },
+  ],
   "en-cooking": [
     {
       "kind": "title",
@@ -42,6 +140,61 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 5,
     },
   ],
+  "en-fitness": [
+    {
+      "kind": "title",
+      "text": "Stop holding your plank for three minutes.",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "seconds",
+      "prefix": "",
+      "suffix": "",
+      "value": 30,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "seconds",
+      "prefix": "",
+      "suffix": "",
+      "value": 10,
+    },
+  ],
+  "en-gaming": [
+    {
+      "kind": "title",
+      "text": "We are back",
+    },
+  ],
+  "en-health": [
+    {
+      "kind": "title",
+      "text": "Why won't your doctor just give you antibiotics for a cold?",
+    },
+    {
+      "kind": "lowerThird",
+      "name": "Dr. Amara Okafor",
+      "role": "family physician",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "days",
+      "prefix": "7–",
+      "suffix": "",
+      "value": 10,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "days",
+      "prefix": "",
+      "suffix": "",
+      "value": 3,
+    },
+  ],
   "en-interview": [
     {
       "kind": "lowerThird",
@@ -51,6 +204,44 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
     {
       "kind": "title",
       "text": "I've been designing apps for eight years.",
+    },
+  ],
+  "en-lecture": [
+    {
+      "kind": "title",
+      "text": "Today we're going to see why compound interest is such a big deal",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "you put",
+      "prefix": "$",
+      "suffix": "",
+      "value": 1000,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "you have",
+      "prefix": "$",
+      "suffix": "",
+      "value": 1070,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "you earn",
+      "prefix": "",
+      "suffix": "%",
+      "value": 7,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "you've got",
+      "prefix": "$",
+      "suffix": "",
+      "value": 2000,
     },
   ],
   "en-motivation": [
@@ -67,7 +258,7 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
   "en-news": [
     {
       "kind": "title",
-      "text": "The city council voted last night to expand the bike lane…",
+      "text": "The city council voted last night to expand the bike lane network.",
     },
     {
       "decimals": 0,
@@ -86,10 +277,31 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 85,
     },
   ],
+  "en-parenting": [
+    {
+      "kind": "title",
+      "text": "The thing that changed bedtime in our house was so small",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "Go to bed right now",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "Do you want to walk to your room, or do you want me to carry you like a sack of potatoes?",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "Blue pajamas or the dinosaur ones?",
+    },
+  ],
   "en-review": [
     {
       "kind": "title",
-      "text": "So I've been using this standing desk for about three…",
+      "text": "I've been using this standing desk for about three months now.",
     },
     {
       "decimals": 0,
@@ -108,10 +320,21 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 349,
     },
   ],
+  "en-storytime": [
+    {
+      "kind": "title",
+      "text": "I have to tell you what happened at the airport last week",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "Ma'am, this ticket is for tomorrow.",
+    },
+  ],
   "en-tips": [
     {
       "kind": "title",
-      "text": "If you want to learn a language faster",
+      "text": "If you want to learn a language faster, stop memorizing word lists.",
     },
     {
       "items": [
@@ -123,10 +346,47 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "title": "",
     },
   ],
+  "en-travel": [
+    {
+      "kind": "title",
+      "text": "Day two in Lisbon, and my calves are already filing a complaint",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "I had the best custard tart",
+      "prefix": "€",
+      "suffix": "",
+      "value": 2,
+    },
+  ],
+  "en-unboxing": [
+    {
+      "kind": "lowerThird",
+      "name": "Marcus",
+      "role": "",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "mechanical keyboard",
+      "prefix": "",
+      "suffix": "%",
+      "value": 75,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "$",
+      "suffix": "",
+      "value": 100,
+    },
+  ],
   "en-vlog": [
     {
       "kind": "title",
-      "text": "Good morning everyone.",
+      "text": "Today I'm taking you along for a day in my life as a nurse.",
     },
     {
       "decimals": 0,
@@ -137,10 +397,266 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 12,
     },
   ],
+  "ja-beauty": [
+    {
+      "kind": "title",
+      "text": "今日は、この冬に買って本当によかった服を紹介していきます。",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "ユニクロ",
+      "prefix": "",
+      "suffix": "円",
+      "value": 3990,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "回",
+      "value": 3,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "身長",
+      "prefix": "",
+      "suffix": "cm",
+      "value": 158,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "お気に入り",
+      "prefix": "",
+      "suffix": "年",
+      "value": 3,
+    },
+  ],
+  "ja-bookreview": [
+    {
+      "kind": "title",
+      "text": "最近読んだ中で一番元気が出た本を紹介させてください。",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "島崎、わたしはこの夏を西武に捧げようと思う",
+    },
+  ],
+  "ja-business": [
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "年",
+      "value": 1,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "最初",
+      "prefix": "",
+      "suffix": "ヶ月",
+      "value": 3,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "売上",
+      "prefix": "",
+      "suffix": "割",
+      "value": 4,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "目標",
+      "prefix": "",
+      "suffix": "年目",
+      "value": 2,
+    },
+  ],
+  "ja-career": [
+    {
+      "kind": "title",
+      "text": "会社を辞めると決めたとき、一番悩むのが上司への切り出し方だと思います。",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "目安",
+      "prefix": "1.5〜",
+      "suffix": "ヶ月前",
+      "value": 2,
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "少しお時間いただけますか",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "辞めようか迷っていて",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "退職させていただきたいと考えています",
+    },
+  ],
   "ja-cooking": [
     {
       "kind": "title",
       "text": "今日は五分でできる卵チャーハンを作ります。",
+    },
+  ],
+  "ja-fitness": [
+    {
+      "kind": "lowerThird",
+      "name": "ケンタ",
+      "role": "パーソナルトレーナー",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "分",
+      "value": 1,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "回",
+      "value": 10,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "前",
+      "prefix": "",
+      "suffix": "回",
+      "value": 10,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "キープします",
+      "prefix": "",
+      "suffix": "秒",
+      "value": 5,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "1時間に",
+      "suffix": "回",
+      "value": 1,
+    },
+  ],
+  "ja-gaming": [
+    {
+      "kind": "lowerThird",
+      "name": "ユウト",
+      "role": "",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "日目",
+      "value": 6,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "確率",
+      "prefix": "1/",
+      "suffix": "",
+      "value": 4096,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "回目",
+      "value": 1,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "日間",
+      "value": 6,
+    },
+  ],
+  "ja-health": [
+    {
+      "kind": "lowerThird",
+      "name": "高橋",
+      "role": "内科医",
+    },
+    {
+      "kind": "title",
+      "text": "健康診断で血圧が高めだと言われた方に、まずやってほしいのが、家での血圧測定です。",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "朝と夜",
+      "prefix": "1日",
+      "suffix": "回",
+      "value": 2,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "朝",
+      "prefix": "",
+      "suffix": "時間",
+      "value": 1,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "ポイント",
+      "prefix": "1〜",
+      "suffix": "分",
+      "value": 2,
+    },
+    {
+      "items": [
+        {
+          "label": "上",
+          "value": 135,
+        },
+        {
+          "label": "下",
+          "value": 85,
+        },
+      ],
+      "kind": "bars",
+      "title": "",
+      "unit": "",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "続けてみてください",
+      "prefix": "",
+      "suffix": "週間",
+      "value": 2,
     },
   ],
   "ja-interview": [
@@ -160,6 +676,12 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "prefix": "",
       "suffix": "人",
       "value": 200,
+    },
+  ],
+  "ja-lecture": [
+    {
+      "kind": "title",
+      "text": "皆さん、空ってなんで青いのか、説明できますか？",
     },
   ],
   "ja-money": [
@@ -236,6 +758,24 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 2,
     },
   ],
+  "ja-parenting": [
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "娘",
+      "prefix": "",
+      "suffix": "歳",
+      "value": 2,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "分",
+      "value": 15,
+    },
+  ],
   "ja-review": [
     {
       "kind": "title",
@@ -258,6 +798,22 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 39800,
     },
   ],
+  "ja-storytime": [
+    {
+      "kind": "title",
+      "text": "この前、人生で初めて終電で寝過ごした話をさせてください。",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "お客さん、終点ですよ",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "ごめん、迎えに来てくれない？",
+    },
+  ],
   "ja-tips": [
     {
       "items": [
@@ -269,10 +825,62 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "title": "資格試験に一発で受かるコツを話します",
     },
   ],
+  "ja-travel": [
+    {
+      "kind": "title",
+      "text": "今、九份に着いたんですけど、見ての通り、めちゃくちゃ雨です。",
+    },
+  ],
+  "ja-unboxing": [
+    {
+      "kind": "title",
+      "text": "今日は、ずっと気になっていたワイヤレスイヤホンが届いたので…",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "値段",
+      "prefix": "",
+      "suffix": "円",
+      "value": 12800,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "サイズ違いのイヤーピース",
+      "prefix": "",
+      "suffix": "種類",
+      "value": 3,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "重さ",
+      "prefix": "",
+      "suffix": "グラム",
+      "value": 5,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "バッテリー",
+      "prefix": "",
+      "suffix": "時間",
+      "value": 30,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "週間",
+      "value": 1,
+    },
+  ],
   "ja-vlog": [
     {
       "kind": "title",
-      "text": "おはようございます。",
+      "text": "今日は朝六時に起きました。",
     },
     {
       "items": [
@@ -283,6 +891,77 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "title": "最近、朝活を始めたんです",
     },
   ],
+  "ko-beauty": [
+    {
+      "kind": "title",
+      "text": "저 쿠션 바르는 방법 하나 바꾸고 나서 화장이 진짜 달라졌거든요.",
+    },
+  ],
+  "ko-bookreview": [
+    {
+      "kind": "title",
+      "text": "요즘 책이 손에 안 잡힌다 하시는 분들한테…",
+    },
+  ],
+  "ko-business": [
+    {
+      "kind": "lowerThird",
+      "name": "한지우",
+      "role": "오브레드 대표",
+    },
+    {
+      "kind": "title",
+      "text": "오늘은 저희 소식 두 가지를 전해 드리려고 카메라를 켰어요.",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "선착순",
+      "prefix": "",
+      "suffix": "분",
+      "value": 100,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "가격",
+      "prefix": "300~",
+      "suffix": "원",
+      "value": 500,
+    },
+  ],
+  "ko-career": [
+    {
+      "kind": "title",
+      "text": "이직할 때 연봉 협상, 이것만 알아도 몇백만 원이 달라집니다.",
+    },
+    {
+      "kind": "lowerThird",
+      "name": "김도현",
+      "role": "10년 차 헤드헌터",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "지금 연봉이 어떻게 되세요?",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "회사",
+      "prefix": "",
+      "suffix": "%",
+      "value": 10,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "천",
+      "value": 5,
+    },
+  ],
   "ko-cooking": [
     {
       "decimals": 0,
@@ -291,6 +970,101 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "prefix": "",
       "suffix": "분",
       "value": 5,
+    },
+  ],
+  "ko-fitness": [
+    {
+      "kind": "title",
+      "text": "러닝 처음 시작하시는 분들이 제일 많이 하는 실수가 뭔지 아세요?",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "분",
+      "value": 5,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "주",
+      "value": 2,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "분",
+      "value": 24,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "개월",
+      "value": 2,
+    },
+  ],
+  "ko-gaming": [
+    {
+      "kind": "title",
+      "text": "롤 티어가 안 오르는 분들, 킬 따는 것보다 훨씬 중요한 게 있습니다.",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "미니언",
+      "prefix": "",
+      "suffix": "마리",
+      "value": 15,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "CS",
+      "prefix": "",
+      "suffix": "개",
+      "value": 50,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "개",
+      "value": 70,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "평타로만 막타 치는 것",
+      "prefix": "",
+      "suffix": "분",
+      "value": 10,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "주",
+      "value": 2,
+    },
+  ],
+  "ko-health": [
+    {
+      "kind": "lowerThird",
+      "name": "박서진",
+      "role": "약사",
+    },
+    {
+      "kind": "title",
+      "text": "술 마신 다음 날 머리가 깨질 것 같을 때 타이레놀부터 찾으시는 분들…",
     },
   ],
   "ko-interview": [
@@ -314,6 +1088,12 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "prefix": "",
       "suffix": "명",
       "value": 200,
+    },
+  ],
+  "ko-lecture": [
+    {
+      "kind": "title",
+      "text": "오늘은 관성에 대해서 배워볼 건데요.",
     },
   ],
   "ko-money": [
@@ -390,6 +1170,23 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 2,
     },
   ],
+  "ko-parenting": [
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "너 자꾸 이러면 엄마 혼자 간다",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "저 장난감이 진짜 갖고 싶었구나",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "오늘은 구경만 하는 날이지?",
+    },
+  ],
   "ko-review": [
     {
       "kind": "title",
@@ -412,6 +1209,22 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       "value": 12.9,
     },
   ],
+  "ko-storytime": [
+    {
+      "kind": "title",
+      "text": "제가 대학교 때 편의점에서 야간 알바를 했었는데요…",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "학생, 밥은 먹고 일해요?",
+    },
+    {
+      "author": "",
+      "kind": "quote",
+      "text": "아니요, 아직이요",
+    },
+  ],
   "ko-tips": [
     {
       "items": [
@@ -421,6 +1234,69 @@ exports[`평범한 대본 24개로 재는 자동 배치 > 무엇이 나오는지
       ],
       "kind": "list",
       "title": "시험 기간에 꼭 지켜야 할 게 있어요",
+    },
+  ],
+  "ko-travel": [
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "다낭",
+      "prefix": "3박 ",
+      "suffix": "일",
+      "value": 5,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "왕복",
+      "prefix": "",
+      "suffix": "만 원",
+      "value": 31,
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "쌀국수",
+      "prefix": "",
+      "suffix": "천 원",
+      "value": 3,
+    },
+    {
+      "items": [
+        {
+          "label": "입장권",
+          "value": 5,
+        },
+        {
+          "label": "마사지",
+          "value": 1.5,
+        },
+      ],
+      "kind": "bars",
+      "title": "",
+      "unit": "만 원",
+    },
+    {
+      "decimals": 0,
+      "kind": "stat",
+      "label": "총",
+      "prefix": "",
+      "suffix": "만 원",
+      "value": 78,
+    },
+  ],
+  "ko-unboxing": [
+    {
+      "kind": "title",
+      "text": "드디어 왔습니다, 여러분.",
+    },
+    {
+      "decimals": 1,
+      "kind": "stat",
+      "label": "",
+      "prefix": "",
+      "suffix": "만 원",
+      "value": 54.9,
     },
   ],
   "ko-vlog": [

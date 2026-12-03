@@ -24,7 +24,7 @@ const BIG: Record<string, number> = { 조: 1e12, 억: 1e8, 만: 1e4, 천: 1e3, �
 const KO_UNITS =
   '킬로미터 킬로그램 센티미터 퍼센트 칼로리 킬로 미터 그램 리터 개월 년간 주년 개국 인분 스푼 번째 단계 가지 달러 유로 시간 마리 원 명 개 부 건 대 장 권 회 번 점 위 등 층 잔 병 편 곳 컵 평 년 분 초 일 주 살 세 배 끼 쪽 인'.split(' ')
 const JA_UNITS =
-  'パーセント ポイント リットル メートル グラム ページ キロ ドル 種類 ヶ月 か月 カ月 ケ月 週間 時間 円 人 個 点 年 分 秒 日 回 倍 位 階 冊 杯 本 枚 台 匹 歳 才 件 割 度 名 社 店 校 曲 話 品'.split(' ')
+  'パーセント ポイント リットル メートル グラム ページ キロ ドル 種類 ヶ月間 か月間 ヶ月 か月 カ月 ケ月 週間 時間 日間 年間 分間 秒間 円 人 個 点 年 分 秒 日 回 倍 位 階 冊 杯 本 枚 台 匹 歳 才 件 割 度 名 社 店 校 曲 話 品'.split(' ')
 const LATIN_UNITS = ['kcal', 'kg', 'km', 'cm', 'mm', 'ml', 'GB', 'MB', 'TB', 'fps', 'mph', 'x', '×', 'k', 'K', 'M', 'B']
 /** 큰 단위 뒤에(빈칸 하나까지 두고) 올 수 있는 세는 말: 3만 명, 12만 원, 25万円 */
 const AFTER_BIG_KO = /^\s?(원|명|개|부|건|대|장|권|회|번|가구|달러|마리|곳|편)/
@@ -62,16 +62,34 @@ const CJK = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Kataka
 
 const toNumber = (digits: string) => Number(digits.replace(/,/g, ''))
 
+/**
+ * 뒤에 번호가 붙는 이름(tram 28 · gate 12 · page 3 · Level 5 · iPhone 15): 세는 숫자가 아니라 이름의 일부다.
+ * 단위도 돈 기호도 없는 숫자 앞에 이 말이 오면 숫자 그래픽으로 만들지 않는다.
+ */
+const ID_NOUN =
+  /\b(?:tram|bus|line|route|room|gate|page|chapter|episode|season|level|platform|track|flight|highway|interstate|exit|version|number|no\.?|apartment|apt\.?|suite|terminal|pier|seat|booth|studio|iphone|ipad|galaxy|pixel|windows|ios|android|playstation|ps|xbox|fifa|formula|covid|section|article|act|scene|lesson|volume|vol\.?|ep\.?|ch\.?|rule|tip|step|stage|phase|round|grade|zone|area|model|series|channel|district|ward)\s*#?\s*$/i
+
+/** 「半」「반」을 붙일 수 있는 단위(1時間半 · 2년 반) */
+const JA_HALF_UNIT = /^(?:時間|ヶ月|か月|カ月|ケ月|年|日|分|週間|倍)$/
+const KO_HALF_UNIT = /^(?:시간|개월|년|주|배|일|분)$/
+const KO_HALF = /^\s?반(?:(?=이나|만에|정도|동안|쯤|씩|이|을|은|도)|(?![가-힣]))/
+/** 단위 뒤에 붙어 뜻을 바꾸는 말: 6日目(몇 번째) · 2ヶ月前 · 3年後 · 3일째 */
+const JA_ORDINAL_UNIT = /^(?:回|日|年|人|個|本|件|位|度|冊|枚|台|話|曲|ヶ月|か月|カ月|ケ月|週間)$/
+const JA_TIME_UNIT = /^(?:年|ヶ月|か月|カ月|ケ月|日|時間|分|秒|週間)$/
+const KO_ORDINAL_UNIT = /^(?:일|주|개월|년|번|회|시간)$/
+
 /** 숫자 앞에서 보는 글자 수: 앞 낱말(막대 이름표)과 「3월 15일」「6시 30분」의 앞쪽을 알아보는 데 쓴다 */
 const HEAD_WINDOW = 48
 
 /** 큰 단위가 이어진 수를 읽는다: 12만 9천 → 129,000 (만 단위로 12.9), 3억 5천만 → 3.5억, 1億2000万 → 1.2億 */
-function readBig(n: number, tail: string): { total: number; unit: string; used: number } | null {
+function readBig(n: number, tail: string): { total: number; unit: string; used: number; plain: boolean } | null {
   const head = tail.match(/^(조|억|천만|만|천|兆|億|千万|万|千)/)
   if (!head) return null
   let used = head[0].length
   let total: number
   let unit: string
+  /** 큰 단위 뒤에 숫자가 그대로 이어졌는가(1万2800 · 1만 2800): 그러면 만 단위로 줄이지 않고 다 적는다 */
+  let plain = false
   const more = (pattern: RegExp, scale: number) => {
     const m = tail.slice(used).match(pattern)
     if (!m) return false
@@ -108,18 +126,18 @@ function readBig(n: number, tail: string): { total: number; unit: string; used: 
     case '만':
       unit = '만'
       total = n * 1e4
-      void more(/^\s?(\d[\d,]*)천(?!\s?만)/, 1e3)
+      if (!more(/^\s?(\d[\d,]*)천(?!\s?만)/, 1e3)) plain = more(/^\s?(\d{3,4}|\d,\d{3})(?![\d,.])/, 1)
       break
     case '万':
       unit = '万'
       total = n * 1e4
-      void more(/^(\d[\d,]*)千/, 1e3)
+      if (!more(/^(\d[\d,]*)千/, 1e3)) plain = more(/^(\d{3,4}|\d,\d{3})(?![\d,.])/, 1)
       break
     default:
       unit = head[0]
       total = n * 1e3
   }
-  return { total, unit, used }
+  return { total, unit, used, plain }
 }
 
 /** 보여 줄 자릿수: 정수면 0, 아니면 소수 둘째 자리까지 필요한 만큼 */
@@ -147,16 +165,36 @@ export function findNumbers(text: string): FoundNumber[] {
     let suffix = ''
     let used = 0
 
-    const big = readBig(value, tail)
-    const percent = big ? undefined : PERCENT.find(([pattern]) => pattern.test(tail))
-    if (big) {
-      value = big.total / BIG[big.unit]
-      decimals = neededDecimals(value)
-      value = Math.round(value * 100) / 100
+    // 「3박 5일」「2泊3日」은 한 덩어리, 「4096分の1」「4096분의 1」은 분수다 — 뒤 숫자까지 함께 읽는다
+    const nights = currency ? null : (tail.match(/^박\s?(\d{1,2})일/) ?? tail.match(/^泊(\d{1,2})日/))
+    const fraction = currency || nights ? null : (tail.match(/^分の(\d{1,4})(?!\d)/) ?? tail.match(/^분의\s?(\d{1,4})(?!\d)/))
+    const big = nights || fraction ? null : readBig(value, tail)
+    const percent = big || nights || fraction ? undefined : PERCENT.find(([pattern]) => pattern.test(tail))
+    if (nights) {
+      const korean = tail.startsWith('박')
+      prefix = `${digits}${korean ? '박 ' : '泊'}`
+      value = toNumber(nights[1])
+      decimals = 0
+      suffix = korean ? '일' : '日'
+      used = nights[0].length
+    } else if (fraction) {
+      prefix = `${fraction[1]}/`
+      used = fraction[0].length
+    } else if (big) {
       used = big.used
       const japanese = '兆億万千'.includes(big.unit)
       const small = tail.slice(used).match(japanese ? AFTER_BIG_JA : AFTER_BIG_KO)
-      suffix = small ? `${big.unit}${japanese ? '' : ' '}${small[1]}` : big.unit
+      if (big.plain) {
+        // 1万2800円 → 12,800円: 만 단위로 줄이면 소수 둘째 자리에서 잘려 틀린 수가 된다
+        value = big.total
+        decimals = 0
+        suffix = small ? small[1] : ''
+      } else {
+        value = big.total / BIG[big.unit]
+        decimals = neededDecimals(value)
+        value = Math.round(value * 100) / 100
+        suffix = small ? `${big.unit}${japanese ? '' : ' '}${small[1]}` : big.unit
+      }
       if (small) used += small[0].length
     } else if (percent) {
       suffix = percent[1]
@@ -166,6 +204,27 @@ export function findNumbers(text: string): FoundNumber[] {
       if (unit) {
         suffix = unit === '×' ? 'x' : unit
         used = unit.length
+        const rest = tail.slice(used)
+        if (decimals === 0 && JA_HALF_UNIT.test(unit) && rest.startsWith('半') && !/^半(?:分|額|年|日|数|端|袖|径|島|角|熟|永久)/.test(rest)) {
+          value += 0.5
+          decimals = 1
+          used += 1
+        } else if (decimals === 0 && KO_HALF_UNIT.test(unit) && KO_HALF.test(rest)) {
+          value += 0.5
+          decimals = 1
+          used += rest.match(KO_HALF)![0].length
+        }
+        const more = tail.slice(used)
+        if (JA_ORDINAL_UNIT.test(unit) && more.startsWith('目')) {
+          suffix += '目'
+          used += 1
+        } else if (JA_TIME_UNIT.test(unit) && /^[前後](?![半期者方向])/.test(more)) {
+          suffix += more[0]
+          used += 1
+        } else if (KO_ORDINAL_UNIT.test(unit) && more.startsWith('째')) {
+          suffix += '째'
+          used += 1
+        }
       } else {
         for (const [pattern, symbol] of WORD_UNITS) {
           const word = tail.match(pattern)
@@ -201,10 +260,11 @@ export function findNumbers(text: string): FoundNumber[] {
     // — 「1111…(4,000자)가2일2일2일…」 한 통이 서버를 6초 멈췄다(2026-12-03 보안 점검).
     const headText = text.slice(Math.max(0, at - HEAD_WINDOW), at)
     const looksLikeYear = !prefix && (suffix === '' || suffix === '년' || suffix === '年') && /^(19|20)\d{2}$/.test(digits)
+    const identifier = !prefix && suffix === '' && decimals === 0 && ID_NOUN.test(headText)
     // 3월 15일, 6시 30분, 3月10日, 6時30分 — 날짜와 시각
     const dateOrTime = (suffix === '일' && /\d+월\s*$/.test(headText)) || (suffix === '분' && /\d+시\s*$/.test(headText)) || (suffix === '日' && /\d+月$/.test(headText)) || (suffix === '分' && /\d+時$/.test(headText))
     consumed = index + whole.length + used
-    if (!Number.isFinite(value) || looksLikeYear || dateOrTime) continue
+    if (!Number.isFinite(value) || looksLikeYear || dateOrTime || identifier) continue
 
     const head = headText.trim().split(/\s+/)
     const before = stripParticle((head[head.length - 1] ?? '').replace(/[,.:;!?、。]+$/, '')).replace(/(は|が|の|を|も)$/, '')

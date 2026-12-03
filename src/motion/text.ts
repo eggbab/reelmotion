@@ -55,14 +55,53 @@ export function fitText(text: string, max: number): string {
   return `${head.trimEnd().replace(/[,;:，、]+$/, '')}…`
 }
 
-/** 제목으로 쓸 글: 길면 쉼표 같은 마디에서 끊고(… 없이), 마디가 없으면 낱말 사이에서 끊어 … 을 붙인다 */
+/** 뒤에 올 말을 기다리는 낱말: 줄인 글이 여기서 끝나면 말이 끊겨 보인다(「…for the…」) */
+const EN_DANGLING = new Set(
+  'the a an of to for in on at by with from and or but so that which who as is are was were be my your our their his her its this these those every each whole very just only into over about than then if when while because how what why where up out off'.split(
+    ' ',
+  ),
+)
+/** 한국어에서 뒤를 꾸미거나 받는 말: 「제가」「추천하는」「소설이」「무조건」 */
+const KO_DANGLING = /(?:는|은|던|을|를|이|가|의|할|한|된|될|운|인|런|떤)$/
+const KO_DANGLING_WORD = new Set('무조건 정말 진짜 너무 아주 가장 제일 더 꼭 다 잘 안 못 막 좀 딱 또 왜 그냥 바로 이 그 저 제 내 한 두 세'.split(' '))
+
+/** 「…」으로 줄인 글의 끝을 말이 끊기지 않는 낱말로 물린다(절반보다 짧아지면 그대로 둔다) */
+function settle(text: string): string {
+  if (!text.endsWith('…') || !SPACED.test(text)) return text
+  const words = text.slice(0, -1).trim().split(/\s+/)
+  const least = Math.ceil([...text].length / 2)
+  const english = scriptOf(text) === 'en'
+  const dangling = (word: string) => {
+    const bare = word.replace(/[,;:，、]+$/, '')
+    return english ? EN_DANGLING.has(bare.toLowerCase()) : KO_DANGLING_WORD.has(bare) || KO_DANGLING.test(bare)
+  }
+  let keep = words.length
+  while (keep > 1 && dangling(words[keep - 1])) keep--
+  const kept = words.slice(0, keep).join(' ').replace(/[,;:，、\s]+$/, '')
+  return keep < words.length && [...kept].length >= least ? `${kept}…` : text
+}
+
+/** 마디에서 끊은 글이 말을 잇는 꼴인가(If … · …는데요 · …ので): 그러면 끝에 … 을 붙여 이어지는 말임을 알린다 */
+const CONTINUES = {
+  en: /^(?:if|when|while|because|although|though|since|after|before|as|once|unless|whenever|until)\b/i,
+  ko: /(?:데요?|서|니까|지만|면|다가|려고|고요?|거든요|때)$/,
+  ja: /(?:ので|から|けど|けれど|ですが|ますが|たら|れば|ながら|のに|て|で|し)$/,
+}
+
+/**
+ * 제목으로 쓸 글: 길면 쉼표 같은 마디에서 끊고, 마디가 없으면 낱말 사이에서 끊어 … 을 붙인다.
+ * 끊은 마디가 너무 짧으면(영어 10자·한글 5자 미만) 마디로 치지 않는다. 마디가 말을 잇는 꼴이면(…는데요) … 을 붙인다.
+ * … 으로 줄일 때는 말이 끊긴 자리(the · 제가)에서 끝내지 않는다.
+ */
 export function fitTitle(text: string, max: number): string {
   const trimmed = text.trim()
   if ([...trimmed].length <= max) return trimmed
   const head = [...trimmed].slice(0, max).join('')
   const breakAt = Math.max(head.lastIndexOf(','), head.lastIndexOf('，'), head.lastIndexOf('、'), head.lastIndexOf(';'), head.lastIndexOf(' — '), head.lastIndexOf(' – '))
-  if (breakAt >= 12) return head.slice(0, breakAt).trim()
-  return fitText(trimmed, max)
+  const clause = head.slice(0, Math.max(0, breakAt)).trim()
+  const script = scriptOf(trimmed)
+  if ([...clause].length >= (script === 'en' ? 10 : 5)) return CONTINUES[script].test(clause) ? `${clause}…` : clause
+  return settle(fitText(trimmed, max))
 }
 
 /** 숫자를 화면에 적는 꼴: 세 자리마다 쉼표, 정한 자릿수의 소수 */

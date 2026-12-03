@@ -186,9 +186,9 @@ describe('direct', () => {
     expect(ko.title).toBe('시험 기간에 꼭 지켜야 할 게 있어요')
     const en = direct(timed('If you want to learn a language faster, stop memorizing word lists.\nStart by listening to real conversations every day.\nThen try to speak, even if you make mistakes.\nAnd finally, write a few sentences before bed.', 20))
     expect(byKind(en, 'list')[0].items).toEqual(['listening to real conversations every day', 'try to speak, even if you make mistakes', 'write a few sentences before bed'])
-    // 머리글로 쓰기에 긴 앞 문장은 목록에 욱여넣지 않고 제목으로 쓴다(쉼표에서 끊어서)
+    // 머리글로 쓰기에 긴 앞 문장은 목록에 욱여넣지 않고 제목으로 쓴다(80자까지는 문장 그대로)
     expect(byKind(en, 'list')[0].title).toBe('')
-    expect(byKind(en, 'title')[0].text).toBe('If you want to learn a language faster')
+    expect(byKind(en, 'title')[0].text).toBe('If you want to learn a language faster, stop memorizing word lists.')
     const ja = byKind(direct(timed('資格試験に一発で受かるコツを話します。\nまず、過去問から始めてください。\n次に、間違えた問題だけをノートにまとめます。\n最後に、試験の一週間前は新しいことをやらないでください。', 20)), 'list')[0]
     expect(ja.items).toHaveLength(3)
     expect(ja.items[0]).toBe('過去問から始めてください')
@@ -213,9 +213,10 @@ describe('direct', () => {
   })
 
   it('긴 첫 문장을 제목으로 쓸 때 낱말 가운데서 자르지 않는다', () => {
-    const long = "So I've been using this standing desk for about three months now and it changed how I work every single day."
-    const [title] = byKind(direct(timed(`${long}\nLet me explain.`, 12)), 'title')
-    expect([...title.text].length).toBeLessThanOrEqual(60)
+    const long = "I've been using this standing desk for about three months now and it changed how I work every single day."
+    // 말머리(So)는 떼고, 80자 안에서 줄인다
+    const [title] = byKind(direct(timed(`So ${long}\nLet me explain.`, 12)), 'title')
+    expect([...title.text].length).toBeLessThanOrEqual(80)
     expect(title.text.endsWith('…')).toBe(true)
     // … 앞은 원문의 낱말이 끝나는 곳이다
     const kept = title.text.slice(0, -1)

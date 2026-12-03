@@ -11,6 +11,8 @@ import type { Graphic } from './types'
 export type Sentence = { words: Word[]; text: string; start: number; end: number }
 
 const SENTENCE_END = /[.!?。！？]$/
+/** 마침표로 끝나도 문장 끝이 아닌 말: 호칭과 줄임말(「I'm Dr. Amara Okafor」를 「I'm Dr.」에서 끊지 않는다) */
+const ABBREVIATION = /^(?:Dr|Mr|Mrs|Ms|Prof|St|Mt|vs|e\.g|i\.e)\.$/
 const GAP_SECONDS = 0.7
 /**
  * 한 문장으로 다루는 가장 긴 글(글자)과 낱말 수. 마침표도 쉼도 없이 길게 이어진 말(부호 없는 받아쓰기, 줄글로 붙여 넣은 대본)은
@@ -66,7 +68,7 @@ export function splitSentences(words: Word[]): Sentence[] {
     chars += glue() + word.text.length
     current.push(word)
     const next = words[i + 1]
-    if (SENTENCE_END.test(word.text) || word.lineEnd || (next && next.start - word.end > GAP_SECONDS)) flush()
+    if ((SENTENCE_END.test(word.text) && !(next && ABBREVIATION.test(word.text))) || word.lineEnd || (next && next.start - word.end > GAP_SECONDS)) flush()
   })
   flush()
   return sentences
@@ -76,14 +78,35 @@ export function splitSentences(words: Word[]): Sentence[] {
 
 type Intro = { name: string; role: string }
 
-const EN_NAME = /\b(?:[Ii]['’]m|[Ii] am|[Mm]y name is|[Mm]y name['’]s|[Tt]his is)\s+(\p{Lu}[\p{L}'-]+(?:\s+\p{Lu}[\p{L}'-]+)?)/u
-const EN_ROLE = /,?\s*(?:and\s+)?(?:i'm|i’m|i am)?\s*(?:a|an)\s+([\p{L}\s-]{2,40}?)(?:[.,!?]|$)/iu
+/** 이름 앞에 붙는 호칭: 호칭까지가 이름이다(「I'm Dr. Amara Okafor」를 「Dr」로 자르지 않는다) */
+const EN_HONORIFIC = "(?:(?:Dr|Mr|Mrs|Ms|Prof|Professor|Coach|Chef)\\.?\\s+)?"
+const EN_NAME = new RegExp(`\\b(?:[Ii]['’]m|[Ii] am|[Mm]y name is|[Mm]y name['’]s|[Tt]his is)\\s+(${EN_HONORIFIC}\\p{Lu}[\\p{L}'-]+(?:\\s+\\p{Lu}[\\p{L}'-]+)?)`, 'u')
+/** 이름 바로 뒤에 이어지는 하는 일: 「, a product designer」「 and I'm a product designer at a small startup」 */
+const EN_ROLE = /^,?\s*(?:and\s+)?(?:(?:i'm|i’m|i am)\s+)?(?:a|an)\s+([\p{L}\s-]{2,40}?)(?:[.,!?]|$)/iu
+/** 관사 없이 붙인 직함(「, co-founder and CEO of Loopwell,」): 직함 낱말이 들어 있을 때만 하는 일로 읽는다(「, welcome back」은 아니다) */
+const EN_BARE_ROLE = /^,\s*(?:(?:the|your)\s+)?([\p{L}\s-]{2,48}?)(?:[.,!?]|$)/u
+const EN_ROLE_NOUN =
+  /\b(?:founder|co-?founder|ceo|cto|cfo|coo|owner|director|manager|designer|developer|engineer|physician|doctor|nurse|teacher|professor|coach|trainer|author|writer|editor|host|creator|chef|photographer|consultant|analyst|researcher|scientist|lawyer|attorney|accountant|therapist|dentist|pharmacist|architect|artist|producer|president|partner|lead|head|chief|officer|recruiter|headhunter|instructor|specialist|strategist|marketer|stylist|nutritionist|dietitian|psychologist|pediatrician|surgeon|journalist|reporter|filmmaker|musician|streamer|youtuber|podcaster|entrepreneur|investor|advisor|adviser|tutor|mentor)\b/i
+/** 인사 뒤의 「it's Marcus」: 인사로 시작한 문장에서만, 요일·달·흔한 말은 이름이 아니다 */
+const EN_GREETING = /^(?:hey|hi|hello|yo|howdy|what['’]?s up|good (?:morning|afternoon|evening)|welcome back|welcome)\b/i
+const EN_ITS = /^[^.!?]{0,36}?\bit['’]s\s+(?:your (?:girl|boy|host),?\s+)?(\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)?)(?=\s*(?:[,.!]|$)|\s+(?:and|here|again|back)\b)/u
+const EN_NOT_NAME =
+  /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|Christmas|Halloween|Thanksgiving|Easter|Day|Time|Part|Episode|Week|Me|Us|Your|My|The|A|An|So|Not|Just|Really|Finally|Almost|Still|Been|Going|Good|Great|Hot|Cold|Late|Early|Game|Story|Review|Giveaway|Launch|Moving|Race|Summer|Winter|Spring|Fall|Autumn|New|Black|Cyber|Super|Valentine|Mother|Father|Here|Back|Now|Official|Happening|True|Over|Done|Live)\b/
+
+function enRole(rest: string): string {
+  const withArticle = rest.match(EN_ROLE)
+  if (withArticle) return withArticle[1].trim()
+  const bare = rest.match(EN_BARE_ROLE)
+  return bare && EN_ROLE_NOUN.test(bare[1]) ? bare[1].trim() : ''
+}
 
 function enIntro(text: string): Intro | null {
   const match = text.match(EN_NAME)
-  if (!match) return null
-  const rest = text.slice((match.index ?? 0) + match[0].length)
-  return { name: match[1].trim(), role: rest.match(EN_ROLE)?.[1]?.trim() ?? '' }
+  if (match) return { name: match[1].replace(/\s+/g, ' ').trim(), role: enRole(text.slice((match.index ?? 0) + match[0].length)) }
+  if (!EN_GREETING.test(text)) return null
+  const its = text.match(EN_ITS)
+  if (!its || EN_NOT_NAME.test(its[1])) return null
+  return { name: its[1].trim(), role: enRole(text.slice((its.index ?? 0) + its[0].length)) }
 }
 
 /** 한국 성씨의 첫 글자(흔한 것). 「…입니다」만으로는 이름인지 알 수 없어, 성으로 시작하는 2~4글자만 이름으로 본다. */
@@ -108,6 +131,12 @@ function koRole(before: string): string {
   if (asJob) return [asJob[1], asJob[2]].filter(Boolean).join(' ')
   const atPlace = text.match(/^(.+?)에서\s*일하(?:고 있는|는)$/)
   if (atPlace) return atPlace[1]
+  // 「10년 차 헤드헌터」: 연차는 직함 앞에 그대로 붙인다
+  const years = text.match(/^(\d{1,2}년\s?차)\s+(.+)$/)
+  if (years) {
+    const job = koRole(years[2])
+    return job ? `${years[1]} ${job}` : ''
+  }
   const words = text.split(/\s+/)
   return words.length <= 3 && [...text].length <= 16 && words.every((word) => looksBareNoun(word)) ? text : ''
 }
@@ -149,17 +178,50 @@ function jaRole(before: string): string {
   return of && [...of[1]].length <= 14 ? of[1] : ''
 }
 
+/** 흔한 성(「こんにちは、高橋です」처럼 내 이야기라는 말 없이 인사 뒤에 성만 말할 때 알아본다) */
+const JA_SURNAME = new Set(
+  '佐藤 鈴木 高橋 田中 伊藤 渡辺 山本 中村 小林 加藤 吉田 山田 佐々木 山口 松本 井上 木村 林 斎藤 斉藤 清水 山崎 森 池田 橋本 阿部 石川 山下 中島 石井 小川 前田 岡田 長谷川 藤田 後藤 近藤 村上 遠藤 青木 坂本 福田 太田 西村 藤井 金子 岡本 藤原 三浦 中野 中川 原田 松田 竹内 小野 田村 中山 和田 石田 森田 上田 原 内田 柴田 酒井 宮崎 横山 高木 安藤 宮本 大野 小島 工藤 谷口 今井 高田 増田 丸山 杉山 村田 大塚 新井 小山 平野 藤本 河野 上野 野口 武田 松井 千葉 岩崎 菅原 木下 久保 佐野 野村 松尾 市川 菊地 杉本 古川 大西 島田 水野 桜井 高野 渡部 吉川 山内 西田 飯田 菊池 西川 小松 北村 安田 五十嵐 川口 平田 関 中田 久保田 服部 東 岩田 土屋 川崎 福島 本田 辻 樋口 秋山 田口 永井 山中 中西 吉村 川上 石原 大橋 松岡 浜田 馬場 森本 矢野 星野 浅野 大久保 松下 吉岡 小池 野田 荒木 大谷 内藤 松浦 熊谷 黒田 尾崎 永田 川村 望月 田辺 松村 荒井 堀 大島 平井 早川 西山 広瀬 岡崎 栗原 片山 横田 須藤 萩原 関口 伊東 宮田 石橋 高山 小西 成田 奥村 篠原 内山 黒木 沢田 榎本 本間 須田 岡 足立 富田 鎌田 児玉 八木 小泉 青山 戸田 白石 相馬 根本 稲垣 大石 小沢 小澤 桑原 坂口 町田 南 松永 吉野 三宅 福井 奥田 土井 大川 北川 神田 平山 塚本 天野 河合 川島 飯塚 堀内 岩本 西尾 大森 落合 細川 村井 及川 森山 杉浦 泉 荻野 津田 田代 石塚 宮下 江口 中尾 西 寺田 小田 岸 大竹 堀田 西岡 滝沢 安部 川田 稲葉 浅井 川端 高井 椎名 宇野 梅田'.split(
+    ' ',
+  ),
+)
+/** 가타카나로 적는 흔한 말(이름이 아니다): 「どうも、ニュースです」 */
+const JA_KATAKANA_NOUN = new Set(
+  'ポイント コツ ルール テーマ ニュース レビュー ランキング タイトル チャンネル ビデオ レシピ メニュー スタート テスト サービス イベント プレゼント チャレンジ ルーティン トレーニング ストレッチ レッスン コーナー シリーズ パート エピソード ツール アプリ ゲーム ヒント メリット デメリット トピック ガイド クイズ リスト データ グラフ ゴール プラン スケジュール アイデア コメント ライブ マッサージ ダイエット ランニング ヨガ メイク スキンケア コーデ ファッション カフェ ランチ ディナー ホテル ツアー キャンプ ドライブ モーニング オープン セール キャンペーン アップデート リリース プロジェクト ミーティング インタビュー ストーリー エンディング オープニング クリスマス ハロウィン バレンタイン スペシャル ボーナス サプライズ ラスト ファイナル チェック トライ リベンジ スタジオ オフィス キッチン ショップ ストア マーケット'.split(
+    ' ',
+  ),
+)
+/** 하는 일을 가리키는 말의 끝: 内科医 · 美容師 · 会社員 · 研究者 · 写真家 · 店長 · 運転手 · パーソナルトレーナー */
+const JA_JOB_END =
+  /(?:医|医師|師|士|員|者|家|長|手|官|職人|担当|代表|教授|店主|屋|トレーナー|デザイナー|エンジニア|ライター|クリエイター|プログラマー|インストラクター|コーチ|シェフ|ドクター|マネージャー|ディレクター|プロデューサー|カメラマン|アナウンサー|スタイリスト|ナース|バリスタ|パティシエ|エディター|コンサルタント|アドバイザー|プランナー|カウンセラー|セラピスト|オーナー|ユーチューバー|YouTuber|ブロガー|ストリーマー|ゲーマー|アーティスト|ミュージシャン|ヘッドハンター|リクルーター|マーケター|アナリスト|フリーランス)$/
+const JA_KATAKANA_NAME = /^[\p{Script=Katakana}ー・]{3,8}$/u
+
 function jaIntro(text: string): Intro | null {
   const sentence = stripSentenceEnd(text, '。！!？?').trim()
+  const greeted = JA_GREETING.test(sentence)
   const body = sentence.replace(JA_GREETING, '')
   const self = JA_SELF.test(body)
   const rest = body.replace(JA_SELF, '')
-  const named = rest.match(/([\p{Script=Han}]{2,5}|[\p{Script=Katakana}ー・]{2,12})(?:と申します|といいます|と言います)$/u)
-  if (named && !JA_NOT_NAME.has(named[1])) return { name: named[1], role: jaRole(rest.slice(0, named.index ?? 0)) }
+  const named = rest.match(/([\p{Script=Han}]{2,5}|[\p{Script=Katakana}ー・]{2,12})(と申します|といいます|と言います)$/u)
+  if (named && !JA_NOT_NAME.has(named[1])) {
+    const lead = rest.slice(0, named.index ?? 0)
+    const role = jaRole(lead)
+    // 「と申します」는 늘 자기소개다. 「と言います」는 뜻풀이에도 쓴다(これを散乱と言います) — 앞말이 없거나 하는 일일 때만 이름으로 읽는다
+    if (named[2] === 'と申します' || lead.replace(/[、,\s]+$/, '') === '' || role) return { name: named[1], role }
+  }
   // 「私は田中です」: 내 이야기라고 밝힌 문장에서만
   const plain = self ? rest.match(/^([\p{Script=Han}]{1,4}[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{0,4}?|[\p{Script=Katakana}ー・]{2,12})です$/u) : null
   if (plain && !JA_NOT_NAME.has(plain[1])) return { name: plain[1], role: '' }
-  return null
+  // 인사 뒤의 「高橋です」「ユウトです」「内科医の高橋です」: 흔한 성이거나 가타카나 이름이거나, 앞에 하는 일이 붙었을 때만
+  if (!greeted && !self) return null
+  const short = rest.match(/^(?:(.+)の)?([\p{Script=Han}]{1,4}|[\p{Script=Katakana}ー・]{2,10})です$/u)
+  if (!short) return null
+  const [, lead = '', name] = short
+  if (JA_NOT_NAME.has(name) || JA_KATAKANA_NOUN.has(name)) return null
+  const surname = JA_SURNAME.has(name)
+  const job = JA_JOB_END.test(lead) && [...lead].length <= 14 && !/[はがをにで]/.test(lead.replace(JA_JOB_END, ''))
+  if (lead === '') return surname || JA_KATAKANA_NAME.test(name) ? { name, role: '' } : null
+  if (job && (surname || [...name].length >= 2)) return { name, role: lead }
+  return surname && [...lead].length <= 10 && !/[はがをにでと、]/.test(lead) ? { name, role: lead } : null
 }
 
 function findIntro(text: string): Intro | null {
@@ -171,7 +233,7 @@ function findIntro(text: string): Intro | null {
 
 // 「Next week」「Last year」는 순서 말이 아니다 — next·last 는 쉼표·쌍점이 따라올 때만.
 const LIST_MARKERS: RegExp[] = [
-  /^(?:and\s+|then\s+)?(?:first of all|first(?:ly)?|second(?:ly)?|third(?:ly)?|fourth|fifth|then|after that|finally|lastly|to start|start by|start with|begin by|begin with|number (?:one|two|three|four|five)|next(?=\s*[,:])|last(?=\s*[,:]))\b\s*[,:]?\s*/i,
+  /^(?:and\s+|then\s+)?(?:first of all|first(?:ly)?|second(?:ly)?|third(?:ly)?|fourth|fifth|then|after that|finally|lastly|to start|(?:(?:i|we)\s+(?:always\s+|usually\s+)?)?(?:start|begin|finish|end)(?:\s+off)?\s+(?:by|with)|number (?:one|two|three|four|five)|next(?=\s*[,:])|last(?=\s*[,:]))\b\s*[,:]?\s*/i,
   /^\d+[.)]\s*/,
   /^(?:그리고\s+)?(?:첫째|둘째|셋째|넷째|다섯째|첫 번째(?:는|로)?|두 번째(?:는|로)?|세 번째(?:는|로)?|네 번째(?:는|로)?|마지막으로|마지막은|끝으로|다음으로|그다음(?:에는|에|은|으로|엔)?|그 다음(?:에는|에|은|으로|엔)?|먼저|우선)\s*[,:]?\s*/,
   /^(?:そして)?(?:まずは|まず|最初に|次に|それから|続いて|最後に|一つ目(?:は)?|二つ目(?:は)?|三つ目(?:は)?|四つ目(?:は)?|第一に|第二に|第三に)\s*[、,:]?\s*/,
@@ -182,6 +244,32 @@ function stripMarker(text: string): string | null {
     if (marker.test(text)) return stripSentenceEnd(text.replace(marker, ''), '.!?。！？').trim()
   }
   return null
+}
+
+const ITEM_CLAUSE = /[,，、;；]|\s[—–]\s/
+const ITEM_RELATIVE = /\s(?:that|which|who|because|so that|when|while|if|where)\s/gi
+
+/**
+ * 목록 한 줄에 실을 글. 길면 「…」으로 자르지 않고 첫 마디만 싣는다
+ * (「a vitamin C serum, I'm using a 15% one, and …」 → a vitamin C serum). 쉼표가 없으면 풀이하는 말(that·because) 앞까지.
+ */
+function listItem(item: string): string {
+  const text = joinJapanese(item)
+  const english = scriptOf(text) === 'en'
+  const max = english ? 56 : 28
+  if ([...text].length <= max) return text
+  const least = english ? 4 : 2
+  const clause = text.search(ITEM_CLAUSE)
+  if (clause >= least && [...text.slice(0, clause)].length <= max) return text.slice(0, clause).trim()
+  if (english) {
+    let cut = -1
+    for (const match of text.matchAll(ITEM_RELATIVE)) {
+      const at = match.index ?? 0
+      if (at >= 12 && at <= max) cut = at
+    }
+    if (cut > 0) return text.slice(0, cut).trim()
+  }
+  return fitText(text, max)
 }
 
 /* ───────────── 인용 ───────────── */
@@ -212,9 +300,23 @@ const COUNT_UNIT = /^(?:명|개|회|번|건|점|위|등|곳|가지|마리|편|�
 
 /** 단위가 섞인 문장에서 하나만 고를 때: 돈·퍼센트·배수 → 사람·개수 → 나머지(기간 등) 순서로, 같으면 먼저 나온 것 */
 function pickNumber(numbers: FoundNumber[]): FoundNumber {
-  const tier = (n: FoundNumber) => (n.prefix || MONEY_OR_RATE.test(n.suffix) ? 0 : COUNT_UNIT.test(n.suffix) || (!n.suffix && n.after) ? 1 : 2)
+  // 「1回の数字で…まずは2週間」「한 번에 30분」: 하나를 가리키는 1 은 내세울 숫자가 아니다 — 다른 숫자가 있으면 그쪽을 고른다
+  const single = (n: FoundNumber) => n.value === 1 && n.decimals === 0 && !n.prefix && !MONEY_OR_RATE.test(n.suffix)
+  const tier = (n: FoundNumber) => (single(n) ? 3 : n.prefix || MONEY_OR_RATE.test(n.suffix) ? 0 : COUNT_UNIT.test(n.suffix) || (!n.suffix && n.after) ? 1 : 2)
   return [...numbers].sort((a, b) => tier(a) - tier(b))[0]
 }
+
+/** 두 숫자가 같은 것을 세는가: 단위가 같거나 앞 숫자에 단위가 없다(7 to 10 days · 1、2分). loose 면 뒤 단위가 앞 단위에 말을 덧붙인 것도(1ヶ月半から2ヶ月前) */
+const sameKind = (from: FoundNumber, to: FoundNumber, loose = false) =>
+  (from.suffix === to.suffix || from.suffix === '' || (loose && to.suffix.startsWith(from.suffix))) && (from.prefix === to.prefix || from.prefix === '')
+
+const EN_FROM = /\bfrom\s*(?:about\s+|around\s+|just\s+|roughly\s+)?$/i
+/** 「takes anywhere from 7 to 10 days」: from 이 있어도 바뀐 것이 아니라 범위다 */
+const EN_RANGE_FROM = /\b(?:anywhere|ranges?|ranging|ranged|varies|vary|varying|takes?|took|lasts?|lasted|costs?)\s+from\s*(?:about\s+|around\s+|roughly\s+)?$/i
+/** from 9 [people] to 16: 숫자와 to 사이에 세는 말이 한두 낱말 낄 수 있다(시각을 가리키는 am·in the morning 은 아니다) */
+const EN_TO = /^\s*(?:(?!(?:am|pm|a\.m\.?|p\.m\.?|o['’]clock|in|at|on|of|per|a|an|the)\b)[\p{L}'’-]+\s+){0,2}?(?:all the way\s+)?(?:down\s+|up\s+)?to\s+(?:just\s+|only\s+|about\s+|over\s+|around\s+|nearly\s+|almost\s+)?$/iu
+const KO_CHANGE_TAIL = /^\s?(?:으로|로|이 됐|가 됐|이 되|가 되|까지\s*(?:[가-힣]+\s+)?(?:올|늘|뛰|증가|상승|떨어|내려|내렸|줄|감소|하락|커졌|불어|치솟|급등|급락|성장|확대|축소))/
+const JA_CHANGE_TAIL = /^(?:へ|となり|になり|になっ|に(?![\d一二三四五六七八九十])|まで(?:増|減|上が|下が|伸|落|成長|拡大|アップ|ダウン))/
 
 /**
  * 「from 9 down to 3」「100만 원에서 500만 원으로」「80kgから65kgに」: 앞 숫자에서 뒤 숫자로 바뀌었다는 말.
@@ -224,17 +326,71 @@ function findChange(text: string, numbers: FoundNumber[]): { from: FoundNumber; 
   for (let i = 0; i < numbers.length - 1; i++) {
     const from = numbers[i]
     const to = numbers[i + 1]
-    if (from.suffix !== to.suffix && from.suffix !== '') continue
-    if (from.prefix !== to.prefix && from.prefix !== '') continue
+    if (!sameKind(from, to)) continue
     const head = text.slice(0, from.index)
     const gap = text.slice(from.index + from.raw.length, to.index)
     const tail = text.slice(to.index + to.raw.length)
-    const english = /\bfrom\s*(?:about\s+|around\s+|just\s+)?$/i.test(head) && /^\s*(?:all the way\s+)?(?:down\s+|up\s+)?to\s+(?:just\s+|only\s+|about\s+|over\s+|around\s+)?$/i.test(gap)
-    const korean = /^\s?(?:에서|부터)\s*$/.test(gap) && /^\s?(?:으로|로|까지|이 됐|가 됐|이 되|가 되)/.test(tail)
-    const japanese = /^(?:から|より)$/.test(gap) && /^(?:に|へ|まで|となり)/.test(tail)
+    const english = EN_FROM.test(head) && !EN_RANGE_FROM.test(head) && EN_TO.test(gap)
+    const korean = /^\s?(?:에서|부터)\s*$/.test(gap) && KO_CHANGE_TAIL.test(tail)
+    const japanese = /^(?:から|より)$/.test(gap) && JA_CHANGE_TAIL.test(tail)
     if (english || korean || japanese) return { from, to }
   }
   return null
+}
+
+type Pair = { from: FoundNumber; to: FoundNumber; prefix: string }
+
+/**
+ * 「7 to 10 days」「2~3일」「300원에서 500원 정도」「1、2分」「1ヶ月半から2ヶ月前」: 앞 숫자부터 뒤 숫자까지라는 말.
+ * 앞 숫자만 띄우면 틀린 숫자가 된다 — 「7–10」으로 보여 준다. 바뀐 숫자(findChange)를 먼저 가려낸 뒤에 부른다.
+ */
+function findRange(text: string, numbers: FoundNumber[]): Pair | null {
+  const script = scriptOf(text)
+  const mark = script === 'en' ? '–' : script === 'ko' ? '~' : '〜'
+  for (let i = 0; i < numbers.length - 1; i++) {
+    const from = numbers[i]
+    const to = numbers[i + 1]
+    if (!sameKind(from, to, true) || to.value <= from.value) continue
+    const head = text.slice(0, from.index)
+    const gap = text.slice(from.index + from.raw.length, to.index)
+    const tail = text.slice(to.index + to.raw.length)
+    const next = to.value === from.value + 1 && from.decimals === 0 && to.decimals === 0
+    // 물결표·줄표: 붙임표(-)는 전화번호·날짜에도 쓰이므로 작은 수 둘만 있을 때
+    const symbol = /^\s?[~〜～–—]\s?$/.test(gap) || (/^\s?-\s?$/.test(gap) && from.value < 10000 && to.value < 10000 && !/[-\d]$/.test(head) && !/^[-\d]/.test(tail))
+    const english = (/^\s+to\s+$/i.test(gap) && (!EN_FROM.test(head) || EN_RANGE_FROM.test(head))) || (/^\s+or\s+$/i.test(gap) && next) || (/^\s+and\s+$/i.test(gap) && /\bbetween\s*$/i.test(head))
+    const korean = /^\s?(?:에서|부터|내지)\s*$/.test(gap) || (/^,\s?$/.test(gap) && next && from.suffix === '' && to.suffix !== '')
+    const japanese = /^(?:から|より|ないし)$/.test(gap) || (/^、$/.test(gap) && next && from.suffix === '' && to.suffix !== '' && !/^、\d/.test(tail))
+    if (symbol || (script === 'en' && english) || (script === 'ko' && korean) || (script === 'ja' && japanese)) {
+      return { from, to, prefix: `${from.prefix}${formatNumber(from.value, from.decimals)}${mark}${to.prefix === from.prefix ? '' : to.prefix}` }
+    }
+  }
+  return null
+}
+
+/**
+ * 「1 in 5 people」「10명 중 3명」「5人に1人」: 몇 가운데 몇이라는 말. 한쪽만 띄우면 뜻이 사라진다 — 둘을 함께 보여 준다.
+ */
+function findRatio(text: string, numbers: FoundNumber[]): Pair | null {
+  for (let i = 0; i < numbers.length - 1; i++) {
+    const from = numbers[i]
+    const to = numbers[i + 1]
+    if (from.prefix || to.prefix || from.decimals || to.decimals) continue
+    const gap = text.slice(from.index + from.raw.length, to.index)
+    if (from.suffix === '' && to.suffix === '' && from.value < to.value && /^\s+(?:in|out of)\s+(?:every\s+)?$/i.test(gap)) return { from, to, prefix: `${formatNumber(from.value, 0)} in ` }
+    // 얼마마다 몇 번(1日2回 · 1時間に1回 · 1시간에 2번): 앞의 기간까지 보여 줘야 뜻이 선다
+    if (/^(?:時間|日|週間|ヶ月|か月|カ月|ケ月|年|分)$/.test(from.suffix) && /^(?:回|度)$/.test(to.suffix) && /^に?$/.test(gap)) return { from, to, prefix: `${from.raw}${gap}` }
+    if (/^(?:시간|일|주|개월|년|분)$/.test(from.suffix) && /^(?:번|회)$/.test(to.suffix) && /^에?\s?$/.test(gap)) return { from, to, prefix: `${from.raw}${gap.trim()} ` }
+    if (from.suffix === '' || from.suffix !== to.suffix || to.value >= from.value) continue
+    if (/^\s?(?:중|중에|중에서|가운데)\s?$/.test(gap)) return { from, to, prefix: `${from.raw} 중 ` }
+    if (/^(?:に|中|のうち)$/.test(gap) && /^(?:人|名|回|個|件|社|本|台|匹|日|年)$/.test(to.suffix)) return { from, to, prefix: `${from.raw}${gap}` }
+  }
+  return null
+}
+
+/** 두 숫자를 하나로 보여 줄 때의 설명: 앞 숫자부터 뒤 숫자 앞까지를 걷어 낸 문장에서 고른다(「…가격을 500원 정도 올리게…」) */
+function pairLabel(text: string, from: FoundNumber, to: FoundNumber): string {
+  const merged = text.slice(0, from.index) + text.slice(to.index)
+  return statLabel(merged, { ...to, index: from.index, before: from.before })
 }
 
 /** 숫자들이 쉼표·and·그리고·、로 나란히 놓였는가(「30 apples, 50 bananas and 20 cherries」). 나란히 놓인 것만 차트로 견줄 수 있다. */
@@ -257,6 +413,61 @@ const tidy = (text: string) =>
 
 /** 띄어 쓰지 않는 말(한국어·일본어 글자)은 같은 폭에 절반쯤만 들어간다 */
 const widthLimit = (text: string, latin: number, cjk: number) => (scriptOf(text) === 'en' ? latin : cjk)
+
+/* ───────────── 제목 ───────────── */
+
+const EN_GREETING_WORDS = new Set("hey hi hello yo howdy welcome back good morning afternoon evening everyone everybody guys folks friends all y'all yall there again to the my our channel what's whats up and you team fam".split(' '))
+
+/** 인사뿐인 문장인가(「Good morning everyone.」「여러분 안녕하세요.」「はい、どうも、こんにちは。」): 제목으로 쓰지 않는다 */
+function greetingOnly(text: string): boolean {
+  const script = scriptOf(text)
+  const bare = stripSentenceEnd(text).trim()
+  if (script === 'ko') {
+    let rest = bare
+    for (let k = 0; k < 3 && KO_GREETING.test(rest); k++) rest = rest.replace(KO_GREETING, '')
+    return rest !== bare && rest.replace(/[\s,.!~]|여러분|모두|다들/g, '') === ''
+  }
+  if (script === 'ja') {
+    let rest = bare.replace(/^(?:はい|えー+|えっと|さて|それでは|では)[、,\s]*/, '')
+    let greeted = false
+    for (let k = 0; k < 3 && JA_GREETING.test(rest); k++) {
+      rest = rest.replace(JA_GREETING, '')
+      greeted = true
+    }
+    return greeted && rest.replace(/[\s、。！!]|皆さん|みなさん/g, '') === ''
+  }
+  if (!EN_GREETING.test(bare)) return false
+  const words = bare.toLowerCase().replace(/’/g, "'").split(/[\s,!.]+/).filter(Boolean)
+  return words.length <= 8 && words.every((word) => EN_GREETING_WORDS.has(word))
+}
+
+/** 말머리: 뜻 없이 말을 여는 소리(So · Okay · 자 · えー). 제목에서는 뗀다. 쉼표 없이는 다른 말일 수 있는 것(now · 네 · では)은 쉼표가 있을 때만 */
+const FILLER_LEAD = {
+  en: /^(?:(?:(?:so|okay|ok|all right|alright)\b[,\s]*)|(?:(?:well|now|right|anyway|anyways|um|uh|yeah|look|listen),\s*))+/i,
+  ko: /^(?:(?:(?:자|음+|어+),?\s+)|(?:(?:네|아|예|그럼|그러면|일단),\s*))+/,
+  ja: /^(?:(?:(?:えー+と?|えっと|はい|さて)[、,\s]*)|(?:(?:では|じゃあ|それでは|まあ|あの|ということで)[、,]\s*))+/,
+}
+/** 지난 이야기 뒤에 오는 오늘 이야기(「…, and today we're going to …」「…, 오늘은 …」「…、今日は…」): 제목은 오늘 이야기다 */
+const TODAY_CLAUSE = {
+  en: /[,;]\s+(?:(?:and|but|so)\s+)?((?:today|in this video|in today['’]s video|this time|this week|in this episode)\b[^]*)$/i,
+  ko: /(?:,\s*|(?:는데|는데요|고|고요|지만)\s+)((?:오늘은|이번 영상에서는|이번 영상은|이번에는|이번 시간에는)\s[^]*)$/,
+  ja: /[、,]\s*((?:今日は|今回は|この動画では|本日は)[^]*)$/,
+}
+/** 제목에 싣는 글자 수: 이보다 긴 문장은 마디에서 끊는다. 이 길이까지는 글자 크기를 줄여 세 줄 안에 그린다(templates.ts 의 drawTitle) */
+export const TITLE_MAX = { latin: 80, cjk: 40 }
+
+/** 문장을 제목으로 다듬는다: 말머리를 떼고, 오늘 이야기가 뒤에 있으면 그 마디를, 길면 마디에서 끊는다 */
+export function titleText(sentence: string): string {
+  const script = scriptOf(sentence)
+  const least = script === 'en' ? 10 : 5
+  let text = joinJapanese(sentence).trim()
+  const bare = text.replace(FILLER_LEAD[script], '')
+  if ([...bare].length >= least) text = bare
+  const today = text.match(TODAY_CLAUSE[script])
+  if (today && [...today[1]].length >= least) text = stripSentenceEnd(today[1], '.。').trim()
+  text = text.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())
+  return fitTitle(text, script === 'en' ? TITLE_MAX.latin : TITLE_MAX.cjk)
+}
 
 /**
  * 받아 적은 말(어절과 시간)에서 모션그래픽을 고른다.
@@ -285,6 +496,10 @@ export function direct(words: Word[]): Graphic[] {
     }
   })
 
+  // 맨 앞의 인사뿐인 문장(둘까지)은 제목 자리가 아니다 — 그다음 문장이 여는 말이다
+  let opening = 0
+  while (opening < 2 && opening < sentences.length - 1 && !unreadable.has(opening) && greetingOnly(sentences[opening].text)) opening++
+
   const introAt = new Set<number>()
   sentences.forEach((sentence, i) => {
     if (unreadable.has(i)) return
@@ -303,7 +518,7 @@ export function direct(words: Word[]): Graphic[] {
     while (j < sentences.length && !unreadable.has(j)) {
       const item = stripMarker(sentences[j].text)
       if (item === null) break
-      items.push({ text: fitText(joinJapanese(item), widthLimit(item, 56, 28)), at: sentences[j].start })
+      items.push({ text: listItem(item), at: sentences[j].start })
       j++
     }
     if (items.length >= 2) {
@@ -328,7 +543,9 @@ export function direct(words: Word[]): Graphic[] {
   }
 
   const addQuote = (text: string, author: string, from: Sentence) => {
-    graphics.push({ id: id(), kind: 'quote', start: from.start, end: Math.max(from.end + 0.8, from.start + 3.2), text: fitText(joinJapanese(text), widthLimit(text, 120, 64)), author: joinJapanese(author) })
+    // 따옴표 안의 끝 쉼표("Go to bed right now," I said)는 화면에 싣지 않는다
+    const said = joinJapanese(text).replace(/[,，、]\s*$/, '')
+    graphics.push({ id: id(), kind: 'quote', start: from.start, end: Math.max(from.end + 0.8, from.start + 3.2), text: fitText(said, widthLimit(text, 120, 64)), author: joinJapanese(author) })
   }
   // 「…는 이렇게 말했죠.」 다음 문장이 그 사람의 말이다
   sentences.forEach((sentence, i) => {
@@ -372,7 +589,7 @@ export function direct(words: Word[]): Graphic[] {
       return
     }
     // 글로 적은 수도 숫자로 읽는다(spelled.ts — 「thirty percent」「삼십 분」「三割」). 첫 문장(제목 자리)의 작은 기간은 그대로 둔다.
-    const text = spellNumbers(sentence.text, i === 0 || (i === 1 && introAt.has(0)))
+    const text = spellNumbers(sentence.text, i <= opening || (i === opening + 1 && introAt.has(opening)))
     const numbers = findNumbers(text)
     if (numbers.length === 0) return
     const change = findChange(text, numbers)
@@ -388,6 +605,22 @@ export function direct(words: Word[]): Graphic[] {
         suffix: to.suffix,
         decimals: to.decimals,
         label: statLabel(text, from),
+      })
+      used.add(i)
+      return
+    }
+    const pair = findRange(text, numbers) ?? findRatio(text, numbers)
+    if (pair) {
+      graphics.push({
+        id: id(),
+        kind: 'stat',
+        start: sentence.start,
+        end: Math.max(sentence.end + 0.8, sentence.start + 3),
+        value: pair.to.value,
+        prefix: pair.prefix,
+        suffix: pair.to.suffix,
+        decimals: pair.to.decimals,
+        label: pairLabel(text, pair.from, pair.to),
       })
       used.add(i)
       return
@@ -427,12 +660,12 @@ export function direct(words: Word[]): Graphic[] {
     used.add(i)
   })
 
-  // 제목: 첫 문장. 첫 문장이 자기소개였으면 그다음 문장(「오늘은 색 이야기를 해요」).
-  // 첫 문장을 숫자·목록이 썼을 때는 둘째 문장을 끌어오지 않는다 — 그저 이어지는 말이 큰 제목이 되면 어색하다.
-  const titleIndex = !used.has(0) ? 0 : introAt.has(0) && sentences.length > 1 && !used.has(1) ? 1 : undefined
+  // 제목: 여는 문장(인사뿐인 문장은 건너뛴다). 그 문장이 자기소개였으면 그다음 문장(「오늘은 색 이야기를 해요」).
+  // 여는 문장을 숫자·목록이 썼을 때는 그다음 문장을 끌어오지 않는다 — 그저 이어지는 말이 큰 제목이 되면 어색하다.
+  const titleIndex = !used.has(opening) ? opening : introAt.has(opening) && sentences.length > opening + 1 && !used.has(opening + 1) ? opening + 1 : undefined
   if (titleIndex !== undefined) {
     const sentence = sentences[titleIndex]
-    const text = fitTitle(joinJapanese(sentence.text), widthLimit(sentence.text, 60, 30))
+    const text = titleText(sentence.text)
     const tokens = text.split(/\s+/)
     let emphasis = 0
     tokens.forEach((token, k) => {

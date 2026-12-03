@@ -3,7 +3,7 @@ import { layoutLines } from '../captions/layout'
 import { activeWordIndex, cueAt, wordsToCues } from '../captions/segment'
 import { OUT_SECONDS, clamp01, envelope, inCubic, lerp, outBack, outCubic, outExpo, outQuart } from './ease'
 import type { Frame } from './paint'
-import { caseFor, drawText, fillPanel, fitLine, fitLines, fontString, needsShadow, roundRect, textColor } from './paint'
+import { balanceLines, caseFor, drawText, fillPanel, fitLine, fitLines, fontString, needsShadow, roundRect, textColor, wrapPhrases, wrapText } from './paint'
 import { formatNumber } from './text'
 
 export { formatNumber }
@@ -24,11 +24,36 @@ const pops = (theme: Theme) => theme.outline.length > 0
 
 /* ───────────── 제목 ───────────── */
 
+/** 제목 글자 크기를 줄여 보는 순서(가장 작은 것이 0.64배 — 이보다 작으면 제목으로 안 읽힌다) */
+const TITLE_SCALES = [1, 0.94, 0.88, 0.82, 0.76, 0.7, 0.64]
+/** 제목이 차지해도 되는 높이: 가장 큰 글자로 세 줄(얼굴을 피하는 계산이 이 높이를 본다 — src/faces/track.ts) */
+const TITLE_ROWS = 3.01
+
+/**
+ * 제목의 글자 크기와 줄을 정한다. 긴 제목(80자·한글 40자까지 싣는다 — direct.ts 의 TITLE_MAX)은 글자를 조금씩 줄여,
+ * 큰 글자 세 줄이 차지하던 높이 안에 넣는다(줄이면 네 줄까지 들어간다).
+ * 일본어는 먼저 말마디 사이에서만 줄을 바꿔서 맞춰 보고(글자가 조금 작아지더라도 낱말 가운데를 끊지 않는다),
+ * 가장 작게 줄여도 안 되면 글자 단위로 채운다. 그래도 넘치면 그때만 … 으로 줄인다.
+ */
+function layoutTitle(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, fullSize: number, theme: Theme): { size: number; lines: string[] } {
+  const setFont = (scale: number) => {
+    ctx.font = fontString(theme.display, fullSize * scale, theme.displayWeight, theme.displayItalic)
+  }
+  for (const wrap of [wrapPhrases, wrapText]) {
+    for (const scale of TITLE_SCALES) {
+      setFont(scale)
+      if (wrap(ctx, text, maxWidth).length * scale <= TITLE_ROWS) return { size: fullSize * scale, lines: balanceLines(ctx, text, maxWidth, wrap) }
+    }
+  }
+  const smallest = TITLE_SCALES[TITLE_SCALES.length - 1]
+  setFont(smallest)
+  return { size: fullSize * smallest, lines: fitLines(ctx, text, maxWidth, Math.floor(TITLE_ROWS / smallest)) }
+}
+
 export function drawTitle(f: Frame, g: TitleGraphic, t: number, theme: Theme) {
   const { ctx, w, h, u, portrait } = f
   const { local, exit } = envelope(g.start, g.end, t)
-  const size = (theme.displayItalic ? 9 : 7.4) * u * (portrait ? 1.05 : 1)
-  const lineHeight = size * (theme.displayItalic ? 1.02 : 1.12)
+  const fullSize = (theme.displayItalic ? 9 : 7.4) * u * (portrait ? 1.05 : 1)
   const maxWidth = w * (portrait ? 0.86 : 0.6)
   // 가로 영상의 기본은 왼쪽 위, side 가 'right' 면 오른쪽 맞춤(얼굴을 피해 — src/faces/track.ts). 세로 영상은 가운데.
   const align: 'left' | 'center' | 'right' = portrait ? 'center' : g.side === 'right' ? 'right' : 'left'
@@ -36,10 +61,10 @@ export function drawTitle(f: Frame, g: TitleGraphic, t: number, theme: Theme) {
   const top = h * (portrait ? 0.15 : 0.12)
 
   ctx.save()
-  ctx.font = fontString(theme.display, size, theme.displayWeight, theme.displayItalic)
   ctx.textBaseline = 'alphabetic'
   const text = caseFor(theme, g.text)
-  const lines = fitLines(ctx, text, maxWidth, 3)
+  const { size, lines } = layoutTitle(ctx, text, maxWidth, fullSize, theme)
+  const lineHeight = size * (theme.displayItalic ? 1.02 : 1.12)
   const space = ctx.measureText(' ').width
   const solid = theme.panel === 'solid'
   const padX = size * 0.32

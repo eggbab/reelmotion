@@ -80,7 +80,10 @@ function spellEnglish(text: string, opening: boolean): string {
     const joinedBefore = previous !== undefined && isNumberWord(previous.word.split('-').pop() ?? '') && /^\s*$/.test(text.slice(previous.end, tokens[i].start))
     const next = tokens[run.next]
     const joinedAfter = !run.tail && next !== undefined && isNumberWord(next.word.split('-')[0]) && /^\s*$/.test(text.slice(run.end, next.start))
-    if (!/\d\s*$/.test(before) && !joinedBefore && !joinedAfter) {
+    // 문장 가운데서 대문자로 시작하고 뒤 낱말도 대문자면 책·영화·가게 이름이다(Four Thousand Weeks · Twelve Angry Men) — 이름은 바꾸지 않는다
+    const midSentence = /[\p{L}\d,;:)"”’']\s+$/u.test(before)
+    const named = midSentence && /^[A-Z]/.test(text.slice(tokens[i].start)) && /^\s+[A-Z][a-z]/.test(text.slice(run.end))
+    if (!/\d\s*$/.test(before) && !joinedBefore && !joinedAfter && !named) {
       const rest = text.slice(run.end)
       const kind = EN_UNITS.find(([pattern]) => pattern.test(rest))?.[1] ?? (enCount(rest) ? 'count' : null)
       if (kind && worth(run.value, kind, opening)) {
