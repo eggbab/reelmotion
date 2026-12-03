@@ -21,10 +21,10 @@ export type SpeechLanguage = 'ko' | 'ja' | 'en' | null
 
 export async function transcribe(
   file: Blob,
-  options: { quality: SpeechQuality; language: SpeechLanguage; onProgress: (progress: SpeechProgress) => void },
+  options: { quality: SpeechQuality; language: SpeechLanguage; onProgress: (progress: SpeechProgress) => void; onWholeFile?: () => void },
 ): Promise<Word[]> {
   options.onProgress({ stage: 'decoding' })
-  const audio = await decodeToMono16k(file)
+  const audio = await decodeToMono16k(file, options)
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./whisper.worker.ts', import.meta.url), { type: 'module' })
     const finish = (settle: () => void) => {

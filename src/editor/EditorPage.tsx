@@ -72,7 +72,7 @@ import './editor.css'
  * 영상이 들어오면 미리 받아 두어 「내보내기」를 누르면 바로 시작한다 — 긴 영상의 파일 저장 창은 누른 직후에 열어야 하므로
  * 그때 받기 시작하면 늦을 수 있다. 인터넷 없이도 내보낼 수 있게 서비스 워커가 함께 미리 받는다(src/pwa/routes.ts).
  */
-const loadExport = () => import('../export/exportVideo')
+const loadExport = () => import('../export/media')
 
 type FileMeta = Extract<ProjectSource, { kind: 'file' }>
 
@@ -617,8 +617,12 @@ function Workspace({ initial, notice, projectId, onSaved, onNew, onOpen }: Works
       const blob = await sourceBlob(source)
       const language = speechLanguage === 'auto' ? null : (speechLanguage as 'en' | 'ko' | 'ja')
       const onProgress = (progress: SpeechProgress | ServerProgress) => current() && setSpeech(progress)
+      // 영상의 소리를 흘려 읽지 못해 통째로 푼 횟수를 센다(큰 영상에서 메모리를 많이 쓰는 길 — 어느 브라우저에서 잦은지 운영자가 본다)
+      const onWholeFile = () => pulse('audio_whole_file')
       const result =
-        engine === 'server' ? await transcribeOnServer(blob, { language, onProgress, maxSeconds: server?.maxSeconds }) : await transcribe(blob, { quality: engine, language, onProgress })
+        engine === 'server'
+          ? await transcribeOnServer(blob, { language, onProgress, maxSeconds: server?.maxSeconds, onWholeFile })
+          : await transcribe(blob, { quality: engine, language, onProgress, onWholeFile })
       if (!current()) return
       if (result.length === 0) {
         pulse('transcribe_failed')

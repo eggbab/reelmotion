@@ -40,8 +40,9 @@ export const SHELLS = [pagePath('app', 'en'), pagePath('app', 'ko'), pagePath('a
  */
 export function precacheList(assetFiles: string[]): string[] {
   return assetFiles
-    // 내보내기(exportVideo — 영상 처리 라이브러리)는 편집기가 따로 받는 파일이지만 인터넷 없이도 내보내야 하므로 함께
-    .filter((name) => /^(index|EditorPage|exportVideo)-[\w-]+\.(js|css)$/.test(name))
+    // media(내보내기 + 영상에서 소리 꺼내기 — 영상 처리 라이브러리, src/export/media.ts)는 편집기가 따로 받는 파일이지만
+    // 인터넷 없이도 내보내고 받아써야 하므로 함께
+    .filter((name) => /^(index|EditorPage|media)-[\w-]+\.(js|css)$/.test(name))
     .sort()
     .map((name) => `/assets/${name}`)
 }

@@ -50,11 +50,13 @@ type ServerOptions = {
   signal?: AbortSignal
   /** 서버가 한 번에 받는 길이(초, 서버 상태의 maxSeconds). 넘으면 조용한 틈에서 나눠 차례로 보낸다 */
   maxSeconds?: number
+  /** 영상의 소리를 흘려 읽지 못해 통째로 풀었을 때(audio.ts) */
+  onWholeFile?: () => void
 }
 
 export async function transcribeOnServer(file: Blob, options: ServerOptions): Promise<Word[]> {
   options.onProgress({ stage: 'decoding' })
-  return transcribeAudioOnServer(await decodeToMono16k(file), options)
+  return transcribeAudioOnServer(await decodeToMono16k(file, options), options)
 }
 
 /** 16kHz 한 채널 소리를 받아 적는다. 길면 조각마다 보내고 낱말 시간을 이어 붙인다 */
