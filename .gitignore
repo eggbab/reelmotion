@@ -27,3 +27,12 @@ data
 # 화면 시험이 만든 것(영상·화면 사진·브라우저 자료)
 e2e/out
 e2e/media
+
+# 비밀값이 든 설정 파일(구글 비밀값·메일 비밀번호 — deploy/.env). 저장소에 넣지 않는다. 견본(deploy/.env.example)만 넣는다.
+.env
+.env.*
+!.env.example
+# 저장소 파일(가입자·작업이 들어 있다 — 내려받은 백업을 이 폴더에 두어도 올라가지 않게)
+*.db
+*.db-wal
+*.db-shm
