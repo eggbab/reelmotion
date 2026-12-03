@@ -27,11 +27,13 @@ import { cardOf, checkProject, listJson, thumbFile } from './projects'
 import { ERRORS_PER_MINUTE, MAX_ERROR_BODY, PULSE_PER_MINUTE, agentOf, cleanError, createPulse } from './pulse'
 import { isClientEvent } from '../../src/pulseEvents'
 import type { DraftStore } from './connect'
+import { settle } from './db'
 import type { Db, UserRow } from './db'
 import { LoginError, pkcePair } from './google'
 import type { GoogleClaims, GoogleClient } from './google'
 import { LOGIN_WINDOW, SESSION_DAYS, createSession, deleteSession, loginCookie, newToken, sessionCookie, sessionUser, sweepLoginStates } from './sessions'
 import { createSignupGate, signupPausedMail } from './signup'
+import type { Tombstones } from './tombstones'
 import { createVisitorWatch, visitorKey } from './visitor'
 import type { Mailer, WatchStatus } from './watch'
 
@@ -84,6 +86,8 @@ export type AppDeps = {
   freeBytes?: (() => number | null) | null
   /** 자리가 없어(한꺼번에 열린 요청이 너무 많아) 돌려보낼 때마다 부른다 — 장애 확인의 「요청 몰림」(watch.ts)이 센다 */
   onBusy?: () => void
+  /** 지운 것의 목록(tombstones.ts): 탈퇴한 계정·지운 작업의 번호를 적어, 백업으로 되돌려도 되살아나지 않게 한다. 없으면 적지 않는다(시험). */
+  tombstones?: Tombstones | null
 }
 
 /** 관리자: ADMIN_EMAILS 의 메일로 로그인한 사람(구글은 확인된 메일만 받는다 — google.ts). */
@@ -221,7 +225,7 @@ function upsertUser(db: Db, claims: Claims, existing: UserRow | undefined, now: 
   return db.prepare('select * from users where id = ?').get(id) as UserRow
 }
 
-export function createApp({ db, google, config, now = Date.now, assist = null, billing = null, watch = null, admin = null, drafts = openDraftStore(':memory:'), mailer = null, freeBytes = null, onBusy }: AppDeps) {
+export function createApp({ db, google, config, now = Date.now, assist = null, billing = null, watch = null, admin = null, drafts = openDraftStore(':memory:'), mailer = null, freeBytes = null, onBusy, tombstones = null }: AppDeps) {
   const app = new Hono<Env>().basePath('/api')
   const assistLimiter = createRateLimiter(ASSIST_LIMIT, ASSIST_WINDOW, now)
   let assistWaiting = 0
@@ -476,8 +480,12 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
   /** 탈퇴: 계정과 서버에 둔 작업·세션·사용량을 모두 지운다(바로, 되돌릴 수 없다). */
   app.delete('/account', requireUser, (c) => {
     const user = userOf(c)
+    // 지운 것의 목록에 먼저 적는다. 적지 못하면(디스크 가득 등) 지우지 않고 오류로 끝낸다 — 지웠는데 목록에 없으면 백업으로 되돌릴 때 되살아난다.
+    tombstones?.account(user.id, now())
     endSession(c)
     db.prepare('delete from users where id = ?').run(user.id)
+    // 지운 글이 기록 파일에 남지 않게 바로 비운다(db.ts 의 settle)
+    settle(db)
     return c.json({ ok: true })
   })
 
@@ -551,11 +559,20 @@ export function createApp({ db, google, config, now = Date.now, assist = null, b
     db.prepare(
       'insert into projects (user_id, id, updated_at, data, bytes, card, thumb) values (?, ?, ?, ?, ?, ?, ?) on conflict(user_id, id) do update set updated_at = excluded.updated_at, data = excluded.data, bytes = excluded.bytes, card = excluded.card, thumb = excluded.thumb',
     ).run(user.id, project.id, project.updatedAt, data, bytes, card, thumb)
+    // 지웠던 번호를 다시 저장했다(다른 기기가 올렸거나 되돌리기) — 이제 지운 것이 아니다.
+    tombstones?.saved(user.id, project.id)
     return c.json({ ok: true })
   })
 
+  // 지우기는 횟수로 막지 않는다(자리를 비우는 일). 있던 작업만 「지운 것」으로 적는다 — 작업을 만들려면 저장을 거쳐야 하므로
+  // (10분에 PROJECT_WRITES 번) 목록에 적는 수도 그만큼이고, 없는 번호를 지우라는 요청은 읽기 한 번으로 끝난다.
   app.delete('/projects/:id', requireUser, (c) => {
-    db.prepare('delete from projects where user_id = ? and id = ?').run(userOf(c).id, c.req.param('id'))
+    const user = userOf(c)
+    const id = c.req.param('id')
+    if (db.prepare('select 1 from projects where user_id = ? and id = ?').get(user.id, id) === undefined) return c.json({ ok: true })
+    tombstones?.project(user.id, id, now())
+    db.prepare('delete from projects where user_id = ? and id = ?').run(user.id, id)
+    settle(db)
     return c.json({ ok: true })
   })
 

@@ -4,13 +4,14 @@ import { serve } from '@hono/node-server'
 import { createApp } from './app'
 import { createLlamaModel } from './assist'
 import { restoreDatabase, runAdmin } from './admin'
-import { autoBackup } from './backup'
+import { autoBackup, pruneAside } from './backup'
 import { readConfig } from './config'
 import { openDraftStore } from './connect'
-import { openDb } from './db'
+import { openDb, settle } from './db'
 import { pruneContacts } from './inbox'
 import { createGoogleClient } from './google'
 import { sweep } from './sessions'
+import { TOMBSTONE_FILE, openTombstones, openTombstonesOrRestart } from './tombstones'
 import { createChecks, createSmtpMailer, createWatchdog, smtpTransport } from './watch'
 
 // 앱 서버 시작: 설정 읽기 → 저장소 열기(판 올리기) → 듣기. 접속 기록은 남기지 않는다(개인정보처리방침).
@@ -43,16 +44,51 @@ if (process.argv[2] === 'admin' && process.argv[3] === 'restore') {
   process.exit(running ? 1 : 0)
 }
 const db = openDb(join(config.dataDir, 'reelmotion.db'))
+// 지운 것의 목록(tombstones.ts): 탈퇴한 계정·지운 작업의 번호를 적는 곁 파일.
+const listFile = join(config.dataDir, TOMBSTONE_FILE)
 if (process.argv[2] === 'admin') {
-  console.log(runAdmin(db, process.argv.slice(3), Date.now()))
+  const args = process.argv.slice(3)
+  // 계정 지우기만 목록을 쓴다. 관리 명령은 켜져 있는 앱 서버 옆에서 도므로, 목록 파일이 이상해도 여기서 새로 시작하지 않는다
+  // (돌고 있는 서버가 쥔 파일을 지우게 된다) — 새로 시작하는 것은 서버가 켜질 때만.
+  let list = null
+  if (args[0] === 'delete-user') {
+    try {
+      list = openTombstones(listFile)
+    } catch {
+      console.log(`cannot read the list of deleted accounts (${TOMBSTONE_FILE}): restart the app server, which repairs it (docker compose restart app), then run this again`)
+      db.close()
+      process.exit(1)
+    }
+  }
+  console.log(runAdmin(db, args, Date.now(), list))
+  list?.close()
   db.close()
   process.exit(0)
 }
-// 지난 로그인 기록과 3년 지난 문의를 지운다(한 시간마다). 디스크가 차서 쓰지 못해도 서버는 계속 돈다(다음에 다시 해 본다).
+// 파일이 망가졌으면 새로 시작하고 그렇다고 적는다 — 새 목록은 지금부터만 알아서, 그 전의 백업으로 되돌리면 되돌리기 명령이
+// 빈틈을 알린다(docs/operations.md 「백업」).
+const { store: tombstones, restarted } = openTombstonesOrRestart(listFile, Date.now())
+if (restarted) console.error(`the list of deleted accounts (${TOMBSTONE_FILE}) was damaged and has been started again: a backup made before now, if restored, brings back accounts deleted before now`)
+// 켜질 때마다: 목록에 있는데 저장소에 살아 있는 것을 지운다. 되돌리기 명령을 쓰지 않고 손으로 파일을 바꿔 넣은 경우에도 걸린다.
+{
+  const again = tombstones.apply(db)
+  if (again.accounts > 0 || again.projects > 0) {
+    // 옛 파일을 넣은 것이므로 그 안의 로그인(그 뒤 로그아웃한 것도 살아 있다)도 모두 푼다.
+    db.exec('delete from sessions; delete from oauth_states')
+    settle(db)
+    console.log(`deleted again after a restore: ${again.accounts} accounts, ${again.projects} projects · all logins ended`)
+  }
+}
+// 한 시간마다: 지난 로그인 기록과 3년 지난 문의, 기한이 지난 「지운 것」 표시, 되돌리기가 옆에 둔 30일 지난 옛 저장소를 지우고,
+// 기록 파일(-wal)을 비운다. 디스크가 차서 쓰지 못해도 서버는 계속 돈다(다음에 다시 해 본다).
 const tidy = () => {
   try {
     sweep(db, Date.now())
     pruneContacts(db, Date.now())
+    tombstones.sweep(Date.now())
+    const removed = pruneAside(config.dataDir, Date.now())
+    if (removed.length > 0) console.log(`removed the database kept from a restore: ${removed.join(', ')}`)
+    settle(db)
   } catch (error) {
     console.error('tidy failed:', error instanceof Error ? error.message : error)
   }
@@ -114,6 +150,7 @@ const app = createApp({
   onBusy: () => {
     refused += 1
   },
+  tombstones,
   admin: {
     emails: config.adminEmails,
     backupDir: config.backupDays > 0 ? join(config.dataDir, 'backups') : null,
@@ -131,6 +168,7 @@ serve({ fetch: app.fetch, hostname: config.host, port: config.port, serverOption
 })
 
 const stop = () => {
+  tombstones.close()
   db.close()
   process.exit(0)
 }

@@ -1,6 +1,9 @@
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { migrate } from './db'
+import { migrate, openDb, settle } from './db'
 
 const project = (id: string, over: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -63,5 +66,37 @@ describe('저장소 판 올리기', () => {
     expect(rows[1].data).toContain('x'.repeat(5000))
     // 작업으로 읽을 수 없는 줄은 목록에 나오지 않는다(지우지는 않는다)
     expect(rows[2]).toMatchObject({ card: '', thumb: null, data: 'not json' })
+  })
+})
+
+describe('지운 것은 파일에도 남지 않는다(개인정보처리방침 「탈퇴하면 바로 지운다」)', () => {
+  const MARK = 'ZZ-secret-script-아무도-보면-안-되는-대본-ZZ'
+  const holds = (file: string) => existsSync(file) && readFileSync(file).includes(Buffer.from(MARK))
+
+  it('지운 자리를 0 으로 덮고(secure_delete), 기록 파일(-wal)을 비운다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rm-wipe-'))
+    const file = join(dir, 'reelmotion.db')
+    const db = openDb(file)
+    expect(db.prepare('PRAGMA secure_delete').get()).toEqual({ secure_delete: 1 })
+    db.prepare('insert into users (id, google_sub, email, name, created_at) values (?, null, ?, ?, 1)').run('u1', 'mina@example.com', 'Mina')
+    // 큰 작업(여러 쪽에 걸친다)과 작은 작업
+    const insert = db.prepare("insert into projects (user_id, id, updated_at, data, bytes, card) values ('u1', ?, 1, ?, 1, '{}')")
+    insert.run('big', JSON.stringify({ script: `${MARK} `.repeat(4000) }))
+    insert.run('small', JSON.stringify({ script: MARK }))
+    settle(db)
+    expect(holds(file)).toBe(true)
+
+    db.prepare("delete from users where id = 'u1'").run()
+    settle(db)
+    expect(db.prepare('select count(*) as n from projects').get()).toEqual({ n: 0 })
+    expect(holds(file), '저장소 파일').toBe(false)
+    expect(holds(`${file}-wal`), '기록 파일').toBe(false)
+    db.close()
+    expect(holds(file)).toBe(false)
+  })
+
+  it('메모리 저장소(시험)에서도 settle 은 그냥 지나간다', () => {
+    const db = openDb(':memory:')
+    expect(() => settle(db)).not.toThrow()
   })
 })

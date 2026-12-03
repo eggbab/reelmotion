@@ -13,6 +13,25 @@ export function exportFileName(now: number): string {
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
 
+/**
+ * 이 파일에 없는 것을 파일이 스스로 말한다(2026-12-03 보안 점검: 문의는 계정과 잇지 않아 여기에도 없고 탈퇴해도 남는데,
+ * 받은 사람은 그 사실을 알 길이 없었다). 화면 언어를 모르는 채 만드는 파일이라 세 언어로 적는다. 방침의 「문의」 줄과 같은 말.
+ */
+export const NOT_INCLUDED = {
+  en: [
+    'Videos: they never leave your browser, so our servers have none.',
+    'Messages sent from the Contact page: they are stored without your account, so we cannot tell which ones are yours. They are not deleted when you delete your account (we delete them 3 years after receiving them). To see or delete one sooner, write to us from the email address you gave in the message.',
+  ],
+  ko: [
+    '영상: 브라우저 밖으로 나가지 않아 서버에 없습니다.',
+    '문의하기로 보낸 글: 계정과 이어 두지 않아 어느 것이 내 글인지 서버가 알 수 없습니다. 탈퇴해도 지워지지 않습니다(받은 날부터 3년 뒤 지웁니다). 그 전에 보거나 지우려면 문의에 적은 메일 주소로 알려 주세요.',
+  ],
+  ja: [
+    '動画: ブラウザの外に出ないため、サーバーにはありません。',
+    'お問い合わせページから送った文: アカウントと結びつけていないため、どれがあなたのものかサーバーには分かりません。退会しても消えません(受け取った日から3年後に削除します)。それより前に確認・削除したい場合は、お問い合わせに書いたメールアドレスからご連絡ください。',
+  ],
+}
+
 export function* accountExport(db: Db, user: UserRow, now: number): Generator<string> {
   const head = {
     format: 'reelmotion-account-export',
@@ -32,6 +51,7 @@ export function* accountExport(db: Db, user: UserRow, now: number): Generator<st
       createdAt: iso(row.created_at),
       expiresAt: iso(row.expires_at),
     })),
+    notIncluded: NOT_INCLUDED,
   }
   // 머리를 적고 마지막 「}」 앞에 작업 목록을 이어 붙인다
   yield `${JSON.stringify(head, null, 2).slice(0, -2)},\n  "projects": [`

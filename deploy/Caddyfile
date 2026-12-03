@@ -49,7 +49,9 @@
 		# 받아쓰기·얼굴 찾기의 wasm, 워커. blob: 은 브라우저 안 받아쓰기가 실행 파일을 그 브라우저 안의 임시 주소로 불러와서 필요하다
 		# (2026-11-19 이 규칙을 켜고 브라우저 Whisper 로 확인 — blob: 이 없으면 「받아쓰기가 멈췄어요」).
 		# 바깥으로는 브라우저 받아쓰기 모델 파일을 주는 Hugging Face 만(개인정보처리방침과 같게).
-		Content-Security-Policy "default-src 'self'; script-src 'self' blob: 'sha256-BB/KjXah2DriE2cVtW8EbZMPxLiHop5+MILWZMf6GFI=' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		# 모양(CSS): <style>·<link> 는 우리 파일만(style-src-elem), 요소의 style="…" 속성은 허용(style-src-attr — 미리 그린 쪽과 편집기가 쓴다).
+		# 이 두 줄을 모르는 옛 브라우저는 style-src 를 따른다. 화면 코드에 <style> 요소를 넣으면 새 브라우저에서 모양이 빠진다(2026-12-03 보안 점검).
+		Content-Security-Policy "default-src 'self'; script-src 'self' blob: 'sha256-BB/KjXah2DriE2cVtW8EbZMPxLiHop5+MILWZMf6GFI=' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 		-Server
 	}
 }

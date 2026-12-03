@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { describeError, reportError, resetErrorsForTest, shouldReport } from './errors'
+import { describeError, rejectionReason, reportError, resetErrorsForTest, shouldReport } from './errors'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -15,7 +15,20 @@ describe('오류를 글로', () => {
     expect(describeError('boom')).toEqual({ message: 'boom', stack: '' })
     expect(describeError({ message: 'from object' })).toEqual({ message: 'from object', stack: '' })
     expect(describeError(undefined)).toEqual({ message: 'undefined', stack: '' })
-    expect(describeError({ a: 1 }).message).toBe('{"a":1}')
+  })
+
+  it('오류가 아닌 값이 던져지면 내용은 적지 않고 꼴만 적는다(그 값에 이용자가 넣은 글이 들어 있을 수 있다)', () => {
+    const thrown = { name: '내 비밀 영상', transcript: ['아무도 보면 안 되는 대본'], nested: { email: 'mina@example.com' } }
+    expect(describeError(thrown)).toEqual({ message: 'Non-error value: [object Object]', stack: '' })
+    expect(describeError(['대본 한 줄'])).toEqual({ message: 'Non-error value: [object Array]', stack: '' })
+    expect(describeError(new Map([['대본', '글']])).message).toBe('Non-error value: [object Map]')
+    for (const value of [thrown, ['대본 한 줄'], { message: 42, secret: '대본' }]) expect(JSON.stringify(describeError(value))).not.toMatch(/대본|비밀|mina@/)
+    // 글자를 던진 약속(Promise.reject('…'))도 내용 없이
+    expect(rejectionReason('could not open 내 비밀 영상.mp4')).toEqual({ message: 'Unhandled rejection with a text value' })
+    // 오류는 그대로
+    const error = new RangeError('bad duration')
+    expect(rejectionReason(error)).toBe(error)
+    expect(rejectionReason(thrown)).toBe(thrown)
   })
 })
 
@@ -61,6 +74,14 @@ describe('오류 알리기', () => {
     reportError(new Error('same'))
     for (let i = 0; i < 10; i++) reportError(new Error(`different ${i}`))
     expect(calls).toHaveLength(5)
+  })
+
+  it('오류가 아닌 값은 꼴만 보낸다 — 값의 내용이 서버로 가지 않는다', () => {
+    const calls = stubFetch()
+    reportError({ project: { name: '내 비밀 영상' }, words: ['아무도 보면 안 되는 대본'] })
+    reportError(rejectionReason('could not open 내 비밀 영상.mp4'))
+    expect(calls.map((call) => call.message)).toEqual(['Non-error value: [object Object]', 'Unhandled rejection with a text value'])
+    expect(JSON.stringify(calls)).not.toMatch(/비밀|대본/)
   })
 
   it('잡음은 보내지 않는다', () => {

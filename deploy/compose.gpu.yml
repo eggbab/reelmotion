@@ -17,9 +17,13 @@ services:
               capabilities: [gpu]
 
   # 말로 고치기 AI 도 그래픽 카드로(모든 층을 카드에). 4B Q4 약 2.5GB + 문맥 — 받아쓰기 모델과 함께 8GB 안에 든다(실제 카드에서는 아직 안 재 봤다).
+  # 프로그램은 compose.yml 과 같은 판(b12407)의 그래픽 카드용(server-cuda-b12407)을 내용 지문으로 고정했다 — 전에는 이름표(server-cuda)만 적어
+  # 받을 때마다 다른 판이 올 수 있었다(2026-12-03 보안 점검). 이 이미지는 CUDA 12.8 이라 PC 의 NVIDIA 드라이버가 570 이상이어야 뜬다
+  # (이미지 설정의 NVIDIA_REQUIRE_CUDA=cuda>=12.8 — 이 작업 공간에는 그래픽 카드가 없어 실제로 띄워 보지는 못했다).
+  # 모델 주소는 compose.yml 과 같아야 한다(src/site/deploy.test.ts 가 본다).
   assist:
-    image: ghcr.io/ggml-org/llama.cpp:server-cuda
-    command: ["--hf-repo", "unsloth/Qwen3-4B-Instruct-2507-GGUF", "--hf-file", "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "4096", "--jinja", "--parallel", "1", "--n-gpu-layers", "99"]
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:22bd49f4cf68236a63c5a187d7d1867ffb08472611ddfbf0392b6842a1b30d44
+    command: ["-m", "/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--model-url", "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "4096", "--jinja", "--parallel", "1", "--n-gpu-layers", "99"]
     deploy:
       resources:
         reservations:

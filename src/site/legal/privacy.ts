@@ -30,6 +30,11 @@ import type { LegalDocs } from './types'
  *   달마다 횟수(usage 표)를 하나 센다. 탈퇴하면 함께 지운다(on delete cascade).
  * - 백업(server/app/backup.ts): 앱 서버가 하루 한 번 저장소 전체를 같은 서버 안에 백업하고 7일(BACKUP_DAYS, 30 이하)이 지나면 지운다.
  *   운영자가 꺼내 둔 백업도 30일이 지나면 지운다(docs/operations.md 「백업」). 그래서 「백업에는 최대 30일」.
+ *   백업으로 되돌릴 때 옆에 옮겨 두는 직전 저장소(reelmotion.db.before-restore-…)도 30일 뒤 앱 서버가 지운다(backup.ts 의 pruneAside · ASIDE_DAYS).
+ * - 지운 것의 목록(server/app/tombstones.ts, 2026-12-03): 되돌려도 탈퇴한 계정·지운 작업이 되살아나지 않게, 그 번호와 지운 때만
+ *   다른 파일(deleted.db — 백업에 넣지 않는다)에 32일(TOMBSTONE_DAYS) 적어 둔다. 계정 번호는 가입 때 서버가 만든 무작위 번호,
+ *   작업 번호는 그 브라우저가 만든 무작위 번호다. 적는 것·두는 날을 바꾸면 「백업」 줄도 고친다.
+ *   지운 줄은 저장소 파일에서 0 으로 덮고(secure_delete) 기록 파일도 바로 비운다(db.ts 의 settle) — 「탈퇴하면 바로 지운다」.
  * - 쓰임 횟수·오류(server/app/pulse.ts, 화면은 src/pulse.ts·src/errors.ts): 편집기에서 한 일의 이름과 브라우저 종류(크롬-윈도우 같은 이름)를
  *   날짜마다 횟수로만 센다(400일). 편집기에서 오류가 나면 오류 글·자취·쪽 주소(물음표 뒤 제외)·브라우저 종류·판 번호(30일, 200가지까지).
  *   계정·IP·브라우저 원문은 저장하지 않는다(칸이 없다). 남용 막기로 IP 를 메모리에 1분까지. 같은 저장소라 하루 백업에 들어간다.
@@ -93,7 +98,7 @@ export const PRIVACY: LegalDocs = {
               '계정 정보, 계정에 저장한 작업, 내보내기 횟수: 탈퇴할 때까지 보관하고, 탈퇴하면 바로 지웁니다. 작업 하나는 「내 작업」에서 지우면 바로 지웁니다. 한도를 확인할 때 받은 영상 길이는 저장하지 않습니다.',
               '로그인 기록: 로그인 유지 기간(30일, 쓸 때마다 다시 30일, 처음 로그인한 때부터 최대 180일)이 끝나거나 로그아웃하면 지웁니다. 계정을 한꺼번에 많이 만드는 것을 막으려고, 새 계정을 만든 횟수를 세는 동안 IP 주소를 서버 메모리에 24시간까지, 로그인을 시작한 횟수를 세는 동안 10분까지 둡니다(저장하지 않습니다).',
               '커넥터로 보낸 대본: 계획만 볼 때는 돌려주면 바로 지웁니다. 「편집기로 열기」로 링크를 만들면 그 대본과 스타일을 최대 7일 보관한 뒤 지우며, 백업에는 넣지 않습니다. 그동안 링크를 아는 사람은 그 대본을 열 수 있습니다. 남용을 막으려고 요청과 링크를 만든 횟수를 셀 때, 요청을 보낸 서버(보통 Claude·ChatGPT 의 서버)의 IP 주소를 서버 메모리에 24시간까지 둡니다(저장하지 않습니다).',
-              '백업: 장애에 대비해 계정 정보, 계정에 저장한 작업, 내보내기 횟수, 쓰임 횟수와 오류, 문의를 하루 한 번 백업하고, 30일이 지난 백업은 지웁니다. 그래서 탈퇴하거나 지운 정보도 백업에는 최대 30일 남을 수 있습니다.',
+              '백업: 장애에 대비해 계정 정보, 계정에 저장한 작업, 내보내기 횟수, 쓰임 횟수와 오류, 문의를 하루 한 번 백업하고, 30일이 지난 백업은 지웁니다(백업으로 되돌릴 때 따로 남겨 두는 직전 상태도 같습니다). 그래서 탈퇴하거나 지운 정보도 백업에는 최대 30일 남을 수 있습니다. 백업으로 되돌려야 할 때 탈퇴한 계정과 지운 작업이 되살아나지 않도록, 탈퇴한 계정과 지운 작업의 내부 번호(무작위 번호)와 지운 때를 따로 적어 두었다가 32일 뒤 지웁니다. 이름·메일 주소·작업 내용은 적지 않습니다.',
               '말로 고치기·AI 그래픽 찾기에 보낸 글: 답을 돌려주면 바로 지웁니다. 로그인하지 않았으면 남용을 막으려고 요청 횟수를 셀 때 IP 주소를 서버 메모리에 10분까지 둡니다.',
               '쓰임 횟수와 오류: 날짜별 횟수는 400일, 오류는 30일이 지나면 지웁니다. 남용을 막으려고 요청 횟수를 셀 때 보낸 곳의 IP 주소를 서버 메모리에 1분까지 둡니다.',
               '문의: 받은 날부터 3년 보관한 뒤 지웁니다(전자상거래 등에서의 소비자보호에 관한 법률의 소비자 불만·분쟁 처리 기록). 메일로 주고받은 답장도 회사 메일함에서 같은 기간이 지나면 지웁니다. 남용을 막으려고 보낸 횟수를 셀 때 IP 주소를 서버 메모리에 24시간까지 둡니다(저장하지 않습니다).',
@@ -235,7 +240,7 @@ export const PRIVACY: LegalDocs = {
               'Account information, projects kept in your account and your export count: kept until you delete your account, then deleted right away. Deleting a project in My projects deletes it right away. The video length we receive to check limits is not kept.',
               'Login records: deleted when the login period ends (30 days, renewed as you use the Service, up to 180 days from the first login) or when you log out. To stop accounts being created in bulk, your IP address is held in server memory for up to 24 hours while new accounts are counted, and for up to 10 minutes while login attempts are counted (it is not saved).',
               'Scripts sent through the connector: when you only preview a plan, deleted as soon as the plan is returned. When a link to the editor is made, the script and style are kept for up to 7 days and then deleted, and they are not included in backups. During that time anyone who has the link can open the script. To prevent abuse, the IP address of the server that sent the request (normally a Claude or ChatGPT server) is held in server memory for up to 24 hours to count requests and how many links were made (it is not saved).',
-              'Backups: to recover from failures, we back up account information, projects kept in accounts, export counts, usage counts and errors, and messages once a day, and delete backups older than 30 days. Information you delete, including a closed account, may therefore remain in a backup for up to 30 days.',
+              'Backups: to recover from failures, we back up account information, projects kept in accounts, export counts, usage counts and errors, and messages once a day, and delete backups older than 30 days (the same goes for the copy of the previous state that is set aside when we restore from a backup). Information you delete, including a closed account, may therefore remain in a backup for up to 30 days. So that closed accounts and deleted projects do not come back when we have to restore from a backup, we keep a separate note of the internal numbers (random numbers) of closed accounts and deleted projects and when they were deleted, and delete it after 32 days. It holds no names, email addresses or project content.',
               'Text sent for chat editing and AI moments: deleted as soon as the answer is returned. If you are not logged in, your IP address is held in server memory for up to 10 minutes to count requests and prevent abuse.',
               'Usage counts and errors: daily counts are deleted after 400 days and errors after 30 days. To prevent abuse, the IP address a request comes from is held in server memory for up to 1 minute while requests are counted.',
               'Messages: kept for 3 years from the day we receive them and then deleted (records of consumer complaints and disputes under the Korean Act on Consumer Protection in Electronic Commerce). The replies we exchange by email are also deleted from our mailbox after the same period. To prevent abuse, your IP address is held in server memory for up to 24 hours to count how many messages are sent (it is not saved).',
@@ -377,7 +382,7 @@ export const PRIVACY: LegalDocs = {
               'アカウント情報、アカウントに保存したプロジェクト、書き出し回数: 退会するまで保管し、退会するとすぐに消します。プロジェクトは「マイプロジェクト」で削除するとすぐに消します。上限の確認で受け取った動画の長さは保存しません。',
               'ログインの記録: ログインの保持期間(30日、使うたびに延長、最初のログインから最長180日)が終わるか、ログアウトすると消します。アカウントの大量作成を防ぐため、新しいアカウントの作成回数を数えるあいだは最大24時間、ログインを開始した回数を数えるあいだは最大10分、IP アドレスをサーバーのメモリに置きます(保存はしません)。',
               'コネクターで送られた台本: 計画を見るだけの場合は、お返ししたらすぐに消します。「エディターで開く」でリンクを作った場合は、その台本とスタイルを最大7日間保管してから消し、バックアップには含めません。その間、リンクを知っている人はその台本を開けます。不正利用を防ぐため、要求とリンクを作った回数を数えるあいだ、要求を送ってきたサーバー(通常は Claude・ChatGPT のサーバー)の IP アドレスをサーバーのメモリに最大24時間置きます(保存はしません)。',
-              'バックアップ: 障害に備えて、アカウント情報・アカウントに保存したプロジェクト・書き出し回数・利用回数とエラー・お問い合わせを1日1回バックアップし、30日を過ぎたバックアップは削除します。そのため、退会や削除をした情報もバックアップには最大30日残ることがあります。',
+              'バックアップ: 障害に備えて、アカウント情報・アカウントに保存したプロジェクト・書き出し回数・利用回数とエラー・お問い合わせを1日1回バックアップし、30日を過ぎたバックアップは削除します(バックアップから復元するときに別に残しておく直前の状態も同じです)。そのため、退会や削除をした情報もバックアップには最大30日残ることがあります。バックアップから復元する必要があるときに、退会したアカウントや削除したプロジェクトが復活しないよう、退会したアカウントと削除したプロジェクトの内部番号(ランダムな番号)と削除した日時を別に控えておき、32日後に削除します。名前・メールアドレス・プロジェクトの内容は控えません。',
               '話して直す・AIで見せ場を探すに送った文: 答えをお返ししたらすぐに消します。ログインしていない場合は、不正利用を防ぐため、回数を数えるあいだ IP アドレスをサーバーのメモリに最大10分置きます。',
               '利用回数とエラー: 日ごとの回数は400日、エラーは30日を過ぎると削除します。不正利用を防ぐため、回数を数えるあいだ送信元の IP アドレスをサーバーのメモリに最大1分置きます。',
               'お問い合わせ: 受け取った日から3年保管したあと削除します(韓国の電子商取引等における消費者保護に関する法律が定める、消費者の不満・紛争処理の記録)。メールでやり取りした返信も、同じ期間がたつと当社のメールボックスから削除します。不正利用を防ぐため、送った回数を数えるあいだ IP アドレスをサーバーのメモリに最大24時間置きます(保存はしません)。',

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { autoBackup } from './backup'
+import { autoBackup, pruneAside } from './backup'
 import { openDb } from './db'
 
 const DAY = 86_400_000
@@ -44,5 +44,24 @@ describe('자동 백업', () => {
     const { db, dir } = setup()
     expect(autoBackup(db, dir, NOW, 0)).toEqual({ created: null, removed: [] })
     expect(existsSync(dir)).toBe(false)
+  })
+})
+
+describe('되돌릴 때 옮겨 둔 옛 저장소', () => {
+  it('30일이 지나면 지운다(-wal·-shm 도) — 그 안에는 탈퇴한 사람의 정보가 있을 수 있다. 다른 파일은 건드리지 않는다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rm-aside-'))
+    const old = 'reelmotion.db.before-restore-20261015T005959' // 31일 전
+    const recent = 'reelmotion.db.before-restore-20261016T010001' // 30일이 안 됨
+    for (const name of [old, `${old}-wal`, `${old}-shm`, recent, `${recent}-wal`, 'reelmotion.db', 'drafts.db', 'deleted.db', 'reelmotion.db.before-restore-notes.txt', 'backup-test.db']) writeFileSync(join(dir, name), 'x')
+    expect(pruneAside(dir, NOW)).toEqual([old, `${old}-shm`, `${old}-wal`])
+    expect(readdirSync(dir).sort()).toEqual(['backup-test.db', 'deleted.db', 'drafts.db', 'reelmotion.db', recent, 'reelmotion.db.before-restore-notes.txt', `${recent}-wal`].sort())
+    expect(pruneAside(dir, NOW)).toEqual([])
+    // 정확히 30일째까지는 둔다
+    expect(pruneAside(dir, Date.UTC(2026, 10, 15, 1, 0, 1))).toEqual([])
+    expect(pruneAside(dir, Date.UTC(2026, 10, 15, 1, 0, 2))).toEqual([recent, `${recent}-wal`])
+  })
+
+  it('폴더가 없으면 아무 일도 없다', () => {
+    expect(pruneAside(join(tmpdir(), 'rm-no-such-folder-xyz'), NOW)).toEqual([])
   })
 })

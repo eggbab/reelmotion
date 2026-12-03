@@ -37,6 +37,8 @@ describe('오픈소스 라이선스 목록', () => {
     const browser = MODEL_CREDITS.filter((model) => model.where === 'browser' && !model.file).map((model) => model.id)
     expect(browser.sort()).toEqual(Object.values(SPEECH_MODELS).map((model) => model.id).sort())
     const servers = read('server/asr/reelmotion_asr/app.py') + read('deploy/compose.yml')
-    for (const model of MODEL_CREDITS.filter((item) => item.where === 'server')) expect(servers).toContain(`"${model.id}"`)
+    // 받아쓰기 모델은 이름으로("…"), 대화 모델은 판을 못박은 내려받기 주소로(deploy/compose.yml 의 --model-url) 적혀 있다.
+    for (const model of MODEL_CREDITS.filter((item) => item.where === 'server'))
+      expect(servers.includes(`"${model.id}"`) || servers.includes(`https://huggingface.co/${model.id}/resolve/`), model.id).toBe(true)
   })
 })

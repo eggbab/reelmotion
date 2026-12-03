@@ -43,3 +43,57 @@ describe('비밀값이 든 설정 파일(deploy/.env)', () => {
     expect(read('deploy/compose.gpu.yml')).not.toMatch(/AUTH_DEV/)
   })
 })
+
+/** compose 파일에서 서비스마다 그 서비스의 줄들을 뽑는다(들여쓰기 두 칸의 이름 줄로 나눈다 — YAML 을 다 읽지는 않는다). */
+function services(path: string): Record<string, string> {
+  const text = read(path)
+  const body = text.slice(text.indexOf('\nservices:\n') + '\nservices:\n'.length).split(/\n(?=\S)/)[0]
+  const found: Record<string, string> = {}
+  for (const block of body.split(/\n(?= {2}[a-z][a-z0-9-]*:\s*(?:#.*)?$)/m)) {
+    const name = block.match(/^ {2}([a-z][a-z0-9-]*):/m)
+    if (name) found[name[1]] = block
+  }
+  return found
+}
+
+describe('컨테이너(deploy/compose.yml)', () => {
+  const base = services('deploy/compose.yml')
+  const gpu = services('deploy/compose.gpu.yml')
+
+  it('서비스 넷을 읽었다', () => {
+    expect(Object.keys(base).sort()).toEqual(['app', 'asr', 'assist', 'web'])
+    expect(Object.keys(gpu).sort()).toEqual(['asr', 'assist'])
+  })
+
+  it('모두 리눅스 특권을 내려놓고(cap_drop ALL) 실행 중에 새 권한을 얻지 못한다(no-new-privileges)', () => {
+    for (const [name, block] of Object.entries(base)) {
+      expect(block, `${name}: cap_drop`).toMatch(/^ {4}cap_drop: \[ALL\]$/m)
+      expect(block, `${name}: no-new-privileges`).toMatch(/^ {4}security_opt: \["no-new-privileges:true"\]$/m)
+      expect(block, `${name}: privileged`).not.toMatch(/privileged:\s*true/)
+    }
+    // 80 포트를 여는 웹 서버만 그 권한 하나를 돌려받는다. 나머지는 아무것도 더하지 않는다.
+    expect(base.web).toMatch(/^ {4}cap_add: \[NET_BIND_SERVICE\]$/m)
+    for (const name of ['app', 'asr', 'assist']) expect(base[name], name).not.toMatch(/cap_add/)
+    for (const block of Object.values(gpu)) expect(block).not.toMatch(/cap_add|cap_drop: \[\]|security_opt/)
+  })
+
+  it('바깥에서 받아 오는 이미지는 내용 지문(@sha256)으로 고정한다 — 이름표만 적으면 다음에 받을 때 다른 프로그램이 올 수 있다', () => {
+    const images = [...Object.values(base), ...Object.values(gpu)].flatMap((block) => [...block.matchAll(/^ {4}image: (\S+)$/gm)].map((match) => match[1]))
+    const pulled = images.filter((image) => image.includes('/'))
+    expect(pulled.length).toBe(2)
+    for (const image of pulled) expect(image).toMatch(/@sha256:[0-9a-f]{64}$/)
+    // 우리가 만드는 이미지는 build 가 있다
+    for (const name of ['web', 'app', 'asr']) expect(base[name], name).toMatch(/^ {4}build:/m)
+  })
+
+  it('말로 고치기 AI 의 모델 파일은 판(커밋)을 고정한 주소로 받는다 — 두 설정이 같은 파일을 가리킨다', () => {
+    const url = (block: string) => block.match(/"--model-url", "([^"]+)"/)?.[1]
+    expect(url(base.assist)).toMatch(/^https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[0-9a-f]{40}\/[\w.-]+\.gguf$/)
+    expect(url(gpu.assist)).toBe(url(base.assist))
+    for (const block of [base.assist, gpu.assist]) expect(block).not.toMatch(/--hf-repo|--hf-file|resolve\/main/)
+  })
+
+  it('메모리 한도가 서비스마다 있다(하나가 넘쳐도 다른 서비스를 밀어내지 않게)', () => {
+    for (const name of ['app', 'asr', 'assist']) expect(base[name], name).toMatch(/^ {4}mem_limit: \d+[mg]$/m)
+  })
+})

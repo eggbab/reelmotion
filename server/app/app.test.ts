@@ -8,6 +8,8 @@ import type { UserRow } from './db'
 import { LoginError } from './google'
 import type { GoogleClaims, GoogleClient } from './google'
 import { LOGIN_WINDOW, MAX_LOGIN_STATES, MAX_SESSION_DAYS } from './sessions'
+import { openTombstones } from './tombstones'
+import type { Tombstones } from './tombstones'
 
 const ORIGIN = 'https://reelmotion.test'
 const config: AppConfig = { siteOrigin: ORIGIN, secureCookies: true, devLogin: false }
@@ -20,7 +22,7 @@ const cookieOf = (response: Response, name: string) => {
   return found && found !== `${name}=` ? found : null
 }
 
-function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: boolean; freeBytes?: () => number | null; onBusy?: () => void } = {}) {
+function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: boolean; freeBytes?: () => number | null; onBusy?: () => void; tombstones?: Tombstones } = {}) {
   const db = openDb(':memory:')
   let now = 1_800_000_000_000
   let current: GoogleClaims = options.claims ?? { sub: 'g-1', email: 'mina@example.com', name: 'Mina' }
@@ -31,7 +33,7 @@ function setup(options: { claims?: GoogleClaims; devLogin?: boolean; google?: bo
       return current
     },
   }
-  const app = createApp({ db, google: options.google === false ? null : google, config: { ...config, devLogin: options.devLogin ?? false }, now: () => now, freeBytes: options.freeBytes ?? null, onBusy: options.onBusy })
+  const app = createApp({ db, google: options.google === false ? null : google, config: { ...config, devLogin: options.devLogin ?? false }, now: () => now, freeBytes: options.freeBytes ?? null, onBusy: options.onBusy, tombstones: options.tombstones ?? null })
   const request = (path: string, init: RequestInit & { cookie?: string } = {}) => {
     const headers = new Headers(init.headers)
     if (init.cookie) headers.set('cookie', init.cookie)
@@ -538,6 +540,52 @@ describe('탈퇴', () => {
   })
 })
 
+describe('지운 것을 적어 둔다(백업으로 되돌려도 되살아나지 않게 — tombstones.ts)', () => {
+  it('탈퇴하면 그 계정의 번호를 적는다', async () => {
+    const tombstones = openTombstones(':memory:')
+    const { db, request, login } = setup({ tombstones })
+    const { cookie } = await login()
+    const { id } = db.prepare('select id from users').get() as { id: string }
+    await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p1', 10)) })
+    expect(tombstones.size()).toEqual({ accounts: 0, projects: 0 })
+    expect((await request('/api/account', { method: 'DELETE', cookie })).status).toBe(200)
+    expect(tombstones.dump().accounts).toEqual([{ user_id: id, deleted_at: 1_800_000_000_000 }])
+    // 이름·메일은 적지 않는다
+    expect(JSON.stringify(tombstones.dump())).not.toMatch(/mina|Mina|example\.com/)
+  })
+
+  it('작업을 지우면 그 작업의 번호를 적고, 같은 번호로 다시 저장하면 지운다 — 없는 작업을 지우라는 요청은 적지 않는다', async () => {
+    const tombstones = openTombstones(':memory:')
+    const { db, request, login } = setup({ tombstones })
+    const { cookie } = await login()
+    const { id } = db.prepare('select id from users').get() as { id: string }
+    await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p1', 10)) })
+    expect((await request('/api/projects/never-saved', { method: 'DELETE', cookie })).status).toBe(200)
+    expect(tombstones.size()).toEqual({ accounts: 0, projects: 0 })
+    expect((await request('/api/projects/p1', { method: 'DELETE', cookie })).status).toBe(200)
+    expect(tombstones.dump().projects).toEqual([{ user_id: id, id: 'p1', deleted_at: 1_800_000_000_000 }])
+    // 지운 것을 다시 지워도 그대로
+    expect((await request('/api/projects/p1', { method: 'DELETE', cookie })).status).toBe(200)
+    expect(tombstones.size().projects).toBe(1)
+    // 다른 기기가 같은 작업을 다시 올리면(되돌리기 등) 이제 지운 것이 아니다
+    expect((await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p1', 30)) })).status).toBe(200)
+    expect(tombstones.size().projects).toBe(0)
+    // 받아들이지 않은 저장(옛 기록)은 목록을 건드리지 않는다
+    await request('/api/projects/p1', { method: 'DELETE', cookie })
+    await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify({ ...project('p1', 40), id: 'other' }) })
+    expect(tombstones.size().projects).toBe(1)
+  })
+
+  it('목록 없이도(시험·옛 설정) 탈퇴와 지우기는 된다', async () => {
+    const { db, request, login } = setup()
+    const { cookie } = await login()
+    await request('/api/projects/p1', { method: 'PUT', cookie, body: JSON.stringify(project('p1', 10)) })
+    expect((await request('/api/projects/p1', { method: 'DELETE', cookie })).status).toBe(200)
+    expect((await request('/api/account', { method: 'DELETE', cookie })).status).toBe(200)
+    expect(db.prepare('select count(*) as n from users').get()).toEqual({ n: 0 })
+  })
+})
+
 describe('요금제 기간', () => {
   it('기간이 끝난 유료 요금제는 무료로 본다', () => {
     const user = { plan: 'creator', plan_until: 100 } as UserRow
@@ -608,6 +656,18 @@ describe('내 정보 내려받기', () => {
     expect(text).not.toContain('jun@example.com')
     expect(text).not.toContain('Jun secret')
     expect(text).not.toMatch(/token|hash/i)
+  })
+
+  it('이 파일에 없는 것(영상·문의)을 파일이 스스로 말한다 — 세 언어로', async () => {
+    const { request, login } = setup()
+    const { cookie } = await login()
+    const data = (await (await request('/api/me/export', { cookie })).json()) as { notIncluded: Record<string, string[]> }
+    expect(Object.keys(data.notIncluded).sort()).toEqual(['en', 'ja', 'ko'])
+    for (const lang of ['en', 'ko', 'ja']) expect(data.notIncluded[lang], lang).toHaveLength(2)
+    expect(data.notIncluded.ko.join(' ')).toMatch(/영상/)
+    expect(data.notIncluded.ko.join(' ')).toMatch(/문의/)
+    expect(data.notIncluded.en.join(' ')).toMatch(/Contact page/)
+    expect(data.notIncluded.ja.join(' ')).toMatch(/お問い合わせ/)
   })
 
   it('작업이 없으면 빈 목록', async () => {

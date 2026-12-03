@@ -33,6 +33,18 @@ describe('실행해도 되는 것(CSP)', () => {
     expect(outside.every((value) => /^https:\/\/(\*\.)?(huggingface\.co|hf\.co)$/.test(value)), outside.join(' ')).toBe(true)
   })
 
+  it('모양(CSS)은 우리 파일만 — 쪽 안에 적어 넣은 <style> 은 받지 않고, 요소의 style 속성만 허용한다', () => {
+    const rules = policy()
+    // 새 브라우저가 따르는 두 줄: <style>·<link> 는 우리 파일만, style="…" 속성은 허용(미리 그린 쪽과 편집기가 쓴다)
+    expect(rules['style-src-elem']).toEqual(["'self'"])
+    expect(rules['style-src-attr']).toEqual(["'unsafe-inline'"])
+    // 이 두 줄을 모르는 옛 브라우저는 style-src 를 따른다(전과 같다)
+    expect(rules['style-src']).toEqual(["'self'", "'unsafe-inline'"])
+    // 그래서 화면 코드에 <style> 요소를 쓰면 안 된다(새 브라우저에서 모양이 빠진다) — CSS 파일에 적는다
+    const index = read('index.html')
+    expect(index).not.toMatch(/<style[\s>]/)
+  })
+
   it('끼워 넣기 막기·https·스크립트 아닌 것', () => {
     const rules = policy()
     expect(rules['frame-ancestors']).toEqual(["'none'"])

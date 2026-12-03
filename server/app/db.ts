@@ -130,9 +130,24 @@ export function openDb(path: string): Db {
   const db = new DatabaseSync(path)
   db.exec('PRAGMA foreign_keys = ON')
   db.exec('PRAGMA busy_timeout = 3000')
+  // 지운 줄의 자리를 0 으로 덮는다. 끄면 지운 계정·작업의 글이 다른 것으로 덮일 때까지 파일의 빈 자리에 남는다 —
+  // 개인정보처리방침은 「탈퇴하면 바로 지운다」고 약속한다(2026-12-03 보안 점검). 기록 파일(-wal)은 settle 이 비운다.
+  db.exec('PRAGMA secure_delete = ON')
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL')
   migrate(db)
   return db
+}
+
+/**
+ * 기록 파일(-wal)에 쌓인 것을 저장소로 옮기고 기록 파일을 비운다. 지운 것의 옛 내용이 기록 파일에 남지 않게,
+ * 계정·작업을 지운 뒤와 한 시간마다 부른다(main.ts 의 tidy). 누가 읽는 중이라 못 비우면 다음 차례에 비운다.
+ */
+export function settle(db: Db): void {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  } catch {
+    // 다음 차례에
+  }
 }
 
 /** 저장소를 마지막 판까지 올린다. upTo 는 시험용(옛 판의 저장소를 만들어 올리기를 확인한다 — db.test.ts). */

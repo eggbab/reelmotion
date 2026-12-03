@@ -4,6 +4,7 @@ import { release } from './http'
  * 편집기가 이용자의 브라우저에서 고장 났을 때 운영자가 알 수 있게 오류를 서버에 알린다(관리자 화면의 「브라우저 오류」).
  * 접속 기록을 남기지 않는 서비스라, 이것이 없으면 「사파리에서 내보내기가 다 실패한다」 같은 일을 아무도 모른다.
  * 보내는 것: 오류 글 · 자취(어느 코드에서 났는지) · 쪽 주소(물음표 뒤 없이) · 판 번호. 누구인지, 무엇을 넣었는지는 보내지 않는다.
+ * 그래서 우리 코드의 오류 글(new Error(…))에는 이용자가 넣은 것(파일·작업 이름, 대본)을 넣지 않고, 오류가 아닌 값은 꼴만 적는다.
  * 고장 난 화면이 서버를 두드리지 않게 같은 오류는 한 번, 모두 합쳐 다섯 번까지만 보낸다.
  */
 export type ErrorText = { message: string; stack: string }
@@ -25,13 +26,19 @@ export function describeError(reason: unknown): ErrorText {
   if (typeof reason === 'object' && reason !== null) {
     const message = (reason as { message?: unknown }).message
     if (typeof message === 'string') return { message, stack: '' }
-    try {
-      return { message: JSON.stringify(reason), stack: '' }
-    } catch {
-      return { message: Object.prototype.toString.call(reason), stack: '' }
-    }
+    // 오류가 아닌 값이 던져졌다. 그 값에는 이용자가 넣은 글(작업 이름·대본)이 들어 있을 수 있어 내용은 적지 않고 꼴만 적는다
+    // (2026-12-03 보안 점검 — 전에는 값 전체를 글로 바꿔 보냈다).
+    return { message: `Non-error value: ${Object.prototype.toString.call(reason)}`, stack: '' }
   }
   return { message: String(reason), stack: '' }
+}
+
+/**
+ * 잡히지 않은 약속(Promise)의 거절 값. 오류(와 오류처럼 message 가 있는 값)는 그대로 넘기고,
+ * 글자만 던진 것은 내용을 버린다 — 브라우저가 주는 오류 글(window 의 error)과 달리 어떤 코드가 무슨 글을 던졌는지 알 수 없다.
+ */
+export function rejectionReason(reason: unknown): unknown {
+  return typeof reason === 'string' ? { message: 'Unhandled rejection with a text value' } : reason
 }
 
 export function shouldReport({ message, stack, source = '' }: ErrorText & { source?: string }): boolean {
@@ -65,7 +72,7 @@ export function reportError(reason: unknown, source = ''): void {
 export function watchErrors(): void {
   if (typeof window === 'undefined') return
   window.addEventListener('error', (event) => reportError(event.error ?? event.message, event.filename))
-  window.addEventListener('unhandledrejection', (event) => reportError(event.reason))
+  window.addEventListener('unhandledrejection', (event) => reportError(rejectionReason(event.reason)))
 }
 
 export function resetErrorsForTest(): void {

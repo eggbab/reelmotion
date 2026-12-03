@@ -40,3 +40,31 @@ export function autoBackup(db: Db, dir: string, now: number, keepDays: number): 
   for (const name of removed) rmSync(join(dir, name))
   return { created, removed }
 }
+
+/**
+ * 되돌리기(admin restore)가 옆에 옮겨 둔 옛 저장소(`reelmotion.db.before-restore-<때>` 와 그 -wal·-shm)를 keepDays 일 뒤 지운다.
+ * 그 파일에는 그 뒤 탈퇴한 사람의 정보도 들어 있을 수 있어, 백업과 같은 기한(방침의 30일)을 넘겨 두지 않는다.
+ * 때는 파일 이름에서 읽는다(UTC) — 고친 시각(mtime)은 되돌리기 전의 마지막 쓰기라 더 이르다. 지운 파일 이름을 돌려준다.
+ */
+const ASIDE = /^reelmotion\.db\.before-restore-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(?:-wal|-shm)?$/
+/** 옆에 옮겨 둔 옛 저장소를 두는 날 수. 방침의 「백업은 30일」과 같게 — 바꾸면 방침(privacy.ts 의 백업 줄)도 */
+export const ASIDE_DAYS = 30
+
+export function pruneAside(dataDir: string, now: number, keepDays = ASIDE_DAYS): string[] {
+  let names: string[]
+  try {
+    names = readdirSync(dataDir)
+  } catch {
+    return []
+  }
+  const removed = names
+    .filter((name) => {
+      const at = ASIDE.exec(name)
+      if (!at) return false
+      const [year, month, day, hour, minute, second] = at.slice(1).map(Number)
+      return Date.UTC(year, month - 1, day, hour, minute, second) + keepDays * DAY < now
+    })
+    .sort()
+  for (const name of removed) rmSync(join(dataDir, name), { force: true })
+  return removed
+}
